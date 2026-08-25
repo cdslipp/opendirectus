@@ -291,6 +291,8 @@ Options:
 - **Challenge storage** — dedicated table vs. KV store (`utils/store.ts`) vs. server-side session. KV is simplest but
   must be distributed-safe in multi-node (ties into the `isDistributedSetup()` work in IROH_P2P.md).
 - **Does passkey satisfy `enforce_tfa`?** Recommend yes; magic-link no.
-- **Upstream-ability** — is the goal to keep this rebasable against upstream Directus, or hard-fork? Touching the
-  `auth.ts` switch and `AuthenticationService` are the merge-conflict hotspots; keeping new logic in new files minimizes
-  friction. </content> </invoke>
+- ~~**Upstream-ability**~~ — **resolved 2026-08-25: this is a hard fork.** Modifying upstream files in place is
+  therefore fine, and preferable where it produces a better design. Edit `auth.ts`'s provider switch and
+  `AuthenticationService` directly rather than working around them; there is no rebase to protect. The corollary is that
+  we own the maintenance of anything we touch, so upstream files we edit should be brought up to the same standard as
+  new code rather than patched minimally. </content> </invoke>

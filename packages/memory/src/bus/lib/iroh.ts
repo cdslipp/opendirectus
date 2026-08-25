@@ -1,15 +1,7 @@
 import type { BiStream, Connection, Endpoint, EndpointAddr, Incoming, RecvStream, SendStream } from '@number0/iroh';
-import {
-	compress,
-	decompress,
-	deserialize,
-	isCompressed,
-	serialize,
-	stringToUint8Array,
-	withNamespace,
-} from '../../utils/index.js';
-import type { Bus, MessageHandler } from '../types/class.js';
+import { compress, decompress, deserialize, isCompressed, serialize, stringToUint8Array } from '../../utils/index.js';
 import type { BusConfigIroh } from '../types/config.js';
+import { BusChannels } from './channels.js';
 
 /** Length prefix on every frame, big-endian uint32 */
 const FRAME_HEADER_BYTES = 4;
@@ -62,9 +54,8 @@ interface PeerLink {
  * server logs, collaborative editing operations and full schema payloads, so it must only ever be
  * joined by trusted infrastructure — never by a user-run device.
  */
-export class BusIroh implements Bus {
+export class BusIroh extends BusChannels {
 	private endpoint: Endpoint;
-	private namespace: string;
 	private compression: boolean;
 	private compressionMinSize: number;
 	private alpn: number[];
@@ -74,20 +65,19 @@ export class BusIroh implements Bus {
 	private peers: Map<string, EndpointAddr>;
 	/** Live connections, keyed by peer endpoint id */
 	private links: Map<string, PeerLink>;
-	private handlers: Record<string, Set<MessageHandler<any>>>;
 
 	private selfId: string;
 	private stopped = false;
 
 	constructor(config: Omit<BusConfigIroh, 'type'>) {
+		super(config.namespace);
+
 		this.endpoint = config.endpoint;
-		this.namespace = config.namespace;
 		this.compression = config.compression ?? true;
 		this.compressionMinSize = config.compressionMinSize ?? 1000;
 		this.alpn = Array.from(stringToUint8Array(config.alpn ?? DEFAULT_ALPN));
 		this.onError = config.onError ?? (() => {});
 
-		this.handlers = {};
 		this.links = new Map();
 		this.peers = new Map();
 
@@ -111,7 +101,7 @@ export class BusIroh implements Bus {
 	}
 
 	async publish<T = unknown>(channel: string, message: T): Promise<void> {
-		const namespaced = withNamespace(channel, this.namespace);
+		const namespaced = this.channelKey(channel);
 
 		// Deliver to this node's own subscribers first, matching BusRedis (where the publisher's
 		// subscriber connection receives its own message) and BusLocal
@@ -132,32 +122,6 @@ export class BusIroh implements Bus {
 		const frame = frameFor(binaryArray);
 
 		await Promise.all([...this.links.entries()].map(([peerId, link]) => this.write(peerId, link, frame)));
-	}
-
-	async subscribe<T = unknown>(channel: string, callback: MessageHandler<T>): Promise<void> {
-		const namespaced = withNamespace(channel, this.namespace);
-
-		const set = this.handlers[namespaced] ?? new Set();
-
-		set.add(callback);
-
-		this.handlers[namespaced] = set;
-	}
-
-	async unsubscribe<T = unknown>(channel: string, callback: MessageHandler<T>): Promise<void> {
-		const namespaced = withNamespace(channel, this.namespace);
-
-		const set = this.handlers[namespaced];
-
-		if (set === undefined) {
-			return;
-		}
-
-		set.delete(callback);
-
-		if (set.size === 0) {
-			delete this.handlers[namespaced];
-		}
 	}
 
 	/**
@@ -318,22 +282,6 @@ export class BusIroh implements Bus {
 		if (frame === undefined) return;
 
 		this.emit(frame.c, frame.p);
-	}
-
-	/**
-	 * @NOTE this method expects the namespaced channel name
-	 *
-	 * Handler errors are swallowed, consistent with BusLocal — and doubly important here, where a
-	 * throwing handler would otherwise tear down the peer's read loop.
-	 */
-	private emit(namespaced: string, payload: unknown): void {
-		this.handlers[namespaced]?.forEach((callback) => {
-			try {
-				callback(payload);
-			} catch {
-				// Do nothing..
-			}
-		});
 	}
 
 	private write(peerId: string, link: PeerLink, frame: number[]): Promise<void> {

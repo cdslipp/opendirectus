@@ -551,6 +551,9 @@ point of that rung is to prove bus event propagation, not replication.
 - **Does the gossip API exist in the bindings?** — resolved: **no.** Verified 2026-08-25 by inspecting the published
   package; it ships the core endpoint only. Phase 1 is a direct QUIC mesh instead. See
   [Verified against the shipped bindings](#verified-against-the-shipped-bindings). This was a net simplification.
+- **Is this rebasable against upstream Directus?** — resolved: **no, it is a hard fork.** Upstream files may be
+  refactored in place where that yields a better design; `BusChannels` (the shared channel registry extracted from
+  `BusLocal`, `BusRedis` and `BusIroh`) is the first instance. We own what we touch.
 - **What runs the offline client?** — resolved: **Tauri desktop apps and native mobile apps.** The Directus admin SPA is
   a browser app and is explicitly _not_ required to work offline. This settles the platform question that the no-wasm
   constraint forced.

@@ -8,27 +8,24 @@ import {
 	serialize,
 	uint8ArrayToBuffer,
 	uint8ArrayToString,
-	withNamespace,
 } from '../../utils/index.js';
-import type { Bus, MessageHandler } from '../types/class.js';
 import type { BusConfigRedis } from '../types/config.js';
+import { BusChannels } from './channels.js';
 
-export class BusRedis implements Bus {
+export class BusRedis extends BusChannels {
 	private pub: Redis;
 	private sub: Redis;
-	private namespace: string;
 	private compression: boolean;
 	private compressionMinSize: number;
-	private handlers: Record<string, Set<MessageHandler<any>>>;
 
 	constructor(config: Omit<BusConfigRedis, 'type'>) {
-		this.namespace = config.namespace;
+		super(config.namespace);
+
 		this.pub = config.redis;
 		this.sub = config.redis.duplicate();
 		this.sub.on('messageBuffer', (channel, message) => this.messageBufferHandler(channel, message));
 		this.compression = config.compression ?? true;
 		this.compressionMinSize = config.compressionMinSize ?? 1000;
-		this.handlers = {};
 	}
 
 	async publish<T = unknown>(channel: string, message: T): Promise<void> {
@@ -38,41 +35,15 @@ export class BusRedis implements Bus {
 			binaryArray = await compress(binaryArray);
 		}
 
-		await this.pub.publish(withNamespace(channel, this.namespace), uint8ArrayToBuffer(binaryArray));
+		await this.pub.publish(this.channelKey(channel), uint8ArrayToBuffer(binaryArray));
 	}
 
-	async subscribe<T = unknown>(channel: string, callback: MessageHandler<T>): Promise<void> {
-		const namespaced = withNamespace(channel, this.namespace);
-
-		const existingSet = this.handlers[namespaced];
-
-		if (existingSet === undefined) {
-			const set = new Set<MessageHandler<T>>();
-			set.add(callback);
-			this.handlers[namespaced] = set;
-
-			await this.sub.subscribe(namespaced);
-		} else {
-			existingSet.add(callback);
-		}
+	protected override async onFirstSubscribe(namespaced: string): Promise<void> {
+		await this.sub.subscribe(namespaced);
 	}
 
-	async unsubscribe<T = unknown>(channel: string, callback: MessageHandler<T>): Promise<void> {
-		const namespaced = withNamespace(channel, this.namespace);
-
-		const set = this.handlers[namespaced];
-
-		if (set === undefined) {
-			return;
-		}
-
-		set.delete(callback);
-
-		if (set.size === 0) {
-			delete this.handlers[namespaced];
-
-			await this.sub.unsubscribe(namespaced);
-		}
+	protected override async onLastUnsubscribe(namespaced: string): Promise<void> {
+		await this.sub.unsubscribe(namespaced);
 	}
 
 	/**
@@ -97,8 +68,6 @@ export class BusRedis implements Bus {
 			binaryArray = await decompress(binaryArray);
 		}
 
-		const deserialized = deserialize(binaryArray);
-
-		this.handlers[namespaced]?.forEach((callback) => callback(deserialized));
+		this.emit(namespaced, deserialize(binaryArray));
 	}
 }
