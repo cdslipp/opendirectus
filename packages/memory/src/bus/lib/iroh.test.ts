@@ -15,7 +15,12 @@ const PEER_ID = 'aaaapeer';
 
 const addr = (id: string) => ({ id: () => ({ toString: () => id }) }) as unknown as EndpointAddr;
 
-/** Handshake preamble the dialer writes so the peer's acceptBi() resolves */
+/**
+ * Handshake preamble the dialer writes so the peer's acceptBi() resolves.
+ *
+ * Deliberately spelled out rather than imported: these bytes are the wire contract, so the test
+ * should fail if the constant in the implementation changes.
+ */
 const HANDSHAKE = [0x44, 0x42, 0x00, 0x01];
 
 const createFakeEndpoint = ({ handshake = HANDSHAKE }: { handshake?: number[] } = {}) => {
@@ -39,11 +44,19 @@ const createFakeEndpoint = ({ handshake = HANDSHAKE }: { handshake?: number[] } 
 		};
 	};
 
+	// Resolves when the test wants to simulate the peer dropping off
+	let disconnect: (() => void) | undefined;
+
+	const closed = new Promise<string>((resolve) => {
+		disconnect = () => resolve('peer went away');
+	});
+
 	// The dialer sends the handshake and receives nothing; the acceptor receives it
 	const connection = {
 		remoteId: () => ({ toString: () => PEER_ID }),
 		acceptBi: vi.fn(async () => ({ send, recv: createRecv(handshake) })),
 		openBi: vi.fn(async () => ({ send, recv: createRecv() })),
+		closed: vi.fn(() => closed),
 		close: vi.fn(),
 	} as unknown as Connection;
 
@@ -67,7 +80,7 @@ const createFakeEndpoint = ({ handshake = HANDSHAKE }: { handshake?: number[] } 
 		}),
 	} as unknown as Endpoint;
 
-	return { endpoint, connection, written, incomingReady };
+	return { endpoint, connection, written, incomingReady, disconnect: () => disconnect?.() };
 };
 
 let fake: ReturnType<typeof createFakeEndpoint>;
@@ -121,6 +134,19 @@ test('Only the lexicographically smaller endpoint id dials', async () => {
 	bus = new BusIroh({ endpoint: second.endpoint, peers: [addr(`${SELF_ID}zzz`)], namespace: 'test' });
 
 	await vi.waitFor(() => expect(second.endpoint.connect).toHaveBeenCalled());
+});
+
+test('Redials a peer after its connection closes', async () => {
+	const dialer = createFakeEndpoint();
+
+	// SELF_ID sorts before this peer, so this bus is the designated dialer
+	bus = new BusIroh({ endpoint: dialer.endpoint, peers: [addr(`${SELF_ID}zzz`)], namespace: 'test' });
+
+	await vi.waitFor(() => expect(dialer.endpoint.connect).toHaveBeenCalledTimes(1));
+
+	dialer.disconnect();
+
+	await vi.waitFor(() => expect(dialer.endpoint.connect).toHaveBeenCalledTimes(2), { timeout: 5000 });
 });
 
 test('Closes a connection whose handshake preamble is wrong', async () => {

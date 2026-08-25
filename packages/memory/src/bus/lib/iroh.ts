@@ -25,6 +25,10 @@ const DEFAULT_ALPN = 'directus/bus/0';
 const RECONNECT_MIN_DELAY = 250;
 const RECONNECT_MAX_DELAY = 10_000;
 
+/** QUIC application close codes */
+const CLOSE_OK = 0n;
+const CLOSE_REJECTED = 1n;
+
 /**
  * Preamble the dialer writes on a freshly opened stream: magic `DB` plus a protocol version.
  *
@@ -36,7 +40,6 @@ const HANDSHAKE = [0x44, 0x42, 0x00, 0x01];
 
 /** An established connection to a single peer, plus the state needed to write to it in order */
 interface PeerLink {
-	id: string;
 	connection: Connection;
 	send: SendStream;
 	/** Promise chain that serializes writes — concurrent `publish` calls must not interleave frames */
@@ -120,9 +123,15 @@ export class BusIroh implements Bus {
 			binaryArray = await compress(binaryArray);
 		}
 
+		if (binaryArray.byteLength > MAX_FRAME_BYTES) {
+			// Peers would reject the frame and drop the connection — fail here, where the offending
+			// channel and payload are still in hand
+			throw new Error(`Bus message on '${channel}' is ${binaryArray.byteLength} bytes, over the frame limit`);
+		}
+
 		const frame = frameFor(binaryArray);
 
-		await Promise.all([...this.links.values()].map((link) => this.write(link, frame)));
+		await Promise.all([...this.links.entries()].map(([peerId, link]) => this.write(peerId, link, frame)));
 	}
 
 	async subscribe<T = unknown>(channel: string, callback: MessageHandler<T>): Promise<void> {
@@ -161,7 +170,7 @@ export class BusIroh implements Bus {
 		this.stopped = true;
 
 		for (const link of this.links.values()) {
-			link.connection.close(0n, Array.from(stringToUint8Array('shutdown')));
+			closeWith(link.connection, CLOSE_OK, 'shutdown');
 		}
 
 		this.links.clear();
@@ -192,11 +201,9 @@ export class BusIroh implements Bus {
 				// connecting
 				void this.accept(incoming);
 			} catch (error) {
-				if (this.stopped === false) {
-					this.onError(error);
-					// Back off rather than spinning if the endpoint is failing every accept
-					await sleep(RECONNECT_MIN_DELAY);
-				}
+				this.report(error);
+				// Back off rather than spinning if the endpoint is failing every accept
+				if (this.stopped === false) await sleep(RECONNECT_MIN_DELAY);
 			}
 		}
 	}
@@ -209,7 +216,7 @@ export class BusIroh implements Bus {
 			const accepting = await incoming.accept();
 			connection = await accepting.connect();
 		} catch (error) {
-			if (this.stopped === false) this.onError(error);
+			this.report(error);
 			return;
 		}
 
@@ -217,7 +224,7 @@ export class BusIroh implements Bus {
 			const peerId = connection.remoteId().toString();
 
 			if (this.peers.has(peerId) === false) {
-				connection.close(1n, Array.from(stringToUint8Array('unauthorized')));
+				closeWith(connection, CLOSE_REJECTED, 'unauthorized');
 				return;
 			}
 
@@ -227,13 +234,13 @@ export class BusIroh implements Bus {
 			const hello = await stream.recv.readExact(HANDSHAKE.length);
 
 			if (HANDSHAKE.some((byte, index) => hello[index] !== byte)) {
-				connection.close(1n, Array.from(stringToUint8Array('bad handshake')));
+				closeWith(connection, CLOSE_REJECTED, 'bad handshake');
 				return;
 			}
 
 			this.register(peerId, connection, stream);
 		} catch (error) {
-			if (this.stopped === false) this.onError(error);
+			this.report(error);
 		}
 	}
 
@@ -242,36 +249,40 @@ export class BusIroh implements Bus {
 		let delay = RECONNECT_MIN_DELAY;
 
 		while (this.stopped === false) {
-			if (this.links.has(peerId) === false) {
-				try {
-					const connection = await this.endpoint.connect(addr, this.alpn);
-					const stream = await connection.openBi();
+			try {
+				const connection = await this.endpoint.connect(addr, this.alpn);
+				const stream = await connection.openBi();
 
-					// Establishes the stream on the wire so the peer's acceptBi() resolves
-					await stream.send.writeAll(HANDSHAKE);
+				// Establishes the stream on the wire so the peer's acceptBi() resolves
+				await stream.send.writeAll(HANDSHAKE);
 
-					this.register(peerId, connection, stream);
-					delay = RECONNECT_MIN_DELAY;
-				} catch (error) {
-					if (this.stopped === false) this.onError(error);
-					delay = Math.min(delay * 2, RECONNECT_MAX_DELAY);
-				}
+				this.register(peerId, connection, stream);
+				delay = RECONNECT_MIN_DELAY;
+
+				// Park until the peer goes away rather than polling for it. The timeout is a safety
+				// net: if `closed()` ever fails to settle we re-check rather than stall forever.
+				await Promise.race([connection.closed(), sleep(RECONNECT_MAX_DELAY)]);
+
+				this.drop(peerId);
+			} catch (error) {
+				this.report(error);
+				delay = Math.min(delay * 2, RECONNECT_MAX_DELAY);
 			}
 
-			await sleep(delay);
+			if (this.stopped === false) await sleep(delay);
 		}
 	}
 
 	private register(peerId: string, connection: Connection, stream: BiStream): void {
 		if (this.stopped === true) {
-			connection.close(0n, Array.from(stringToUint8Array('shutdown')));
+			closeWith(connection, CLOSE_OK, 'shutdown');
 			return;
 		}
 
 		// A connection may already exist if the peer redialed before we noticed the old one drop
 		this.drop(peerId);
 
-		this.links.set(peerId, { id: peerId, connection, send: stream.send, queue: Promise.resolve() });
+		this.links.set(peerId, { connection, send: stream.send, queue: Promise.resolve() });
 
 		void this.readLoop(peerId, stream.recv);
 	}
@@ -290,10 +301,8 @@ export class BusIroh implements Bus {
 				await this.dispatch(Uint8Array.from(await recv.readExact(length)));
 			}
 		} catch (error) {
-			if (this.stopped === false) {
-				this.onError(error);
-				this.drop(peerId);
-			}
+			this.report(error);
+			this.drop(peerId);
 		}
 	}
 
@@ -327,15 +336,13 @@ export class BusIroh implements Bus {
 		});
 	}
 
-	private write(link: PeerLink, frame: number[]): Promise<void> {
+	private write(peerId: string, link: PeerLink, frame: number[]): Promise<void> {
 		link.queue = link.queue.then(async () => {
 			try {
 				await link.send.writeAll(frame);
 			} catch (error) {
-				if (this.stopped === false) {
-					this.onError(error);
-					this.drop(link.id);
-				}
+				this.report(error);
+				this.drop(peerId);
 			}
 		});
 
@@ -349,13 +356,28 @@ export class BusIroh implements Bus {
 
 		this.links.delete(peerId);
 
-		try {
-			link.connection.close(0n, Array.from(stringToUint8Array('closed')));
-		} catch {
-			// Already gone
-		}
+		closeWith(link.connection, CLOSE_OK, 'closed');
+	}
+
+	/**
+	 * Surface a transport error to the caller.
+	 *
+	 * Dropped connections and failed dials are expected during a shutdown, so they're suppressed
+	 * once `destroy()` has run rather than reported as faults.
+	 */
+	private report(error: unknown): void {
+		if (this.stopped === false) this.onError(error);
 	}
 }
+
+/** Close a connection with a human-readable reason, tolerating one that has already gone away */
+const closeWith = (connection: Connection, code: bigint, reason: string): void => {
+	try {
+		connection.close(code, Array.from(stringToUint8Array(reason)));
+	} catch {
+		// Already closed
+	}
+};
 
 /** Prefix a payload with its big-endian uint32 length */
 const frameFor = (payload: Uint8Array): number[] => {

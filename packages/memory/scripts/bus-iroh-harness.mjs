@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 const SELF = fileURLToPath(import.meta.url);
 const NAMESPACE = 'harness';
+const ALPN = Array.from(Buffer.from('directus/bus/0'));
 const TIMEOUT_MS = 30_000;
 
 /* ------------------------------------------------------------------ child */
@@ -36,7 +37,7 @@ if (process.env['HARNESS_ROLE']) {
 	const { Endpoint, EndpointAddr, EndpointId, RelayMode } = iroh;
 	const { BusIroh } = await import('../dist/index.js');
 
-	const endpoint = await Endpoint.bind({ alpns: [Array.from(Buffer.from('directus/bus/0'))] }, RelayMode.disabled());
+	const endpoint = await Endpoint.bind({ alpns: [ALPN] }, RelayMode.disabled());
 
 	// Advertise loopback rather than the 0.0.0.0 wildcard the endpoint binds to
 	const addrs = endpoint
@@ -81,11 +82,10 @@ if (process.env['HARNESS_ROLE']) {
 
 			if (msg.type === 'intrude') {
 				// Raw dial from a peer nobody has allowlisted — the accept handler must hang up
-				const alpn = Array.from(Buffer.from('directus/bus/0'));
 				let rejected = false;
 
 				try {
-					const connection = await endpoint.connect(toAddr(msg.target), alpn);
+					const connection = await endpoint.connect(toAddr(msg.target), ALPN);
 					const stream = await connection.openBi();
 
 					await stream.send.writeAll([0, 0, 0, 1, 42]);
