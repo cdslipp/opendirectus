@@ -24,10 +24,12 @@
 		"build": "tsdown src/index.ts --dts",
 		"dev": "tsdown src/index.ts --dts --watch",
 		"test": "vitest run",
+		"test:bus-iroh": "node scripts/bus-iroh-harness.mjs",
 		"test:coverage": "vitest run --coverage"
 	},
 	"dependencies": {
 		"@directus/errors": "workspace:*",
+		"@number0/iroh": "catalog:",
 		"@directus/utils": "workspace:*",
 		"@sesamecare-oss/redlock": "catalog:",
 		"ioredis": "catalog:",

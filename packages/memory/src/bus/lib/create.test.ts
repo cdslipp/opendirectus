@@ -1,9 +1,11 @@
 import { expect, test, vi } from 'vitest';
 import type { BusConfig } from '../index.js';
 import { createBus } from './create.js';
+import { BusIroh } from './iroh.js';
 import { BusLocal } from './local.js';
 import { BusRedis } from './redis.js';
 
+vi.mock('./iroh.js');
 vi.mock('./local.js');
 vi.mock('./redis.js');
 
@@ -21,6 +23,14 @@ test('Creates redis cache for type redis', () => {
 	const cache = createBus(config);
 	expect(BusRedis).toHaveBeenCalledWith(config);
 	expect(cache).toBeInstanceOf(BusRedis);
+});
+
+test('Creates iroh cache for type iroh', () => {
+	const config = { type: 'iroh' } as unknown as BusConfig;
+
+	const cache = createBus(config);
+	expect(BusIroh).toHaveBeenCalledWith(config);
+	expect(cache).toBeInstanceOf(BusIroh);
 });
 
 test('Throws an error for unknown types', () => {

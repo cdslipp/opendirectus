@@ -522,8 +522,8 @@ Each rung is independently verifiable; do not skip ahead.
 | Rung | Goal                                                                                                  | Status    |
 | ---- | ----------------------------------------------------------------------------------------------------- | --------- |
 | 0    | The fork boots unmodified; login and authed requests work                                             | ✅ done   |
-| 1    | `BusIroh` satisfies the `Bus` interface across two processes, outside Directus                        | ← current |
-| 2    | Two Directus nodes, one shared SQLite file, no Redis; write on A → WebSocket push on B                |           |
+| 1    | `BusIroh` satisfies the `Bus` interface across two processes, outside Directus                        | ✅ done   |
+| 2    | Two Directus nodes, one shared SQLite file, no Redis; write on A → WebSocket push on B                | ← current |
 | 3    | `isDistributedSetup()` refactor (permission-cache correctness) **or** passkey Phase 1 — one, not both |           |
 
 Rung 1 is deliberately outside Directus: the `Bus` contract is three methods, so `BusIroh` can be proven or killed
