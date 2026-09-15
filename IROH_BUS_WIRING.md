@@ -300,3 +300,94 @@ iroh. B only picked it up after a restart. The same gate leaves the permission c
 
 This is the correctness issue described in step 6 above, now observed rather than predicted. **Do not run multi-node in
 production until step 6 lands.**
+
+## Cleanup pass
+
+A four-angle quality review (reuse / simplification / efficiency / altitude) ran over the implementation. What it
+changed:
+
+### The one that mattered: the native addon loaded in every process
+
+`@number0/iroh` is a NAPI addon. The original `api/src/iroh/index.ts` barrel re-exported `createEndpoint` and
+`parsePeers` as **value** bindings, both of which value-import the addon — and `use-bus.ts` imports that barrel, while
+`cache.ts` imports `useBus` at module scope. So merely reaching `initIroh` dlopened the binary in **every API and CLI
+process, configured or not**. Measured on a 16-core machine:
+
+|            | baseline node | after the addon loads |
+| ---------- | ------------- | --------------------- |
+| RSS        | 46.0 MB       | 55.9 MB               |
+| OS threads | 7             | 23                    |
+
+That is one tokio worker per core, permanently, for a transport the overwhelming majority of deployments do not use.
+
+Fixed by making the load lazy behind the config check: the barrel now exports only `use-endpoint.js` and
+`iroh-config-available.js`, and `initIroh()` `await import()`s `create-endpoint.js` / `peers.js` **after** its
+`irohConfigAvailable() === false` early return. The two CLI commands that used the addon directly (`key.ts`,
+`ticket.ts`) import it inside their action rather than at module scope, since `cli/index.ts` loads every command
+eagerly. Verified both ways: unconfigured → addon absent from `process.report().sharedObjects`; configured → present and
+the endpoint binds.
+
+### `destroy()` moved onto the `Bus` interface
+
+`destroyBus()` used a duck-typed `destroy?.()` cast, justified by a comment claiming only iroh holds resources past its
+usefulness. That was wrong: `BusRedis` creates its own subscriber connection via `config.redis.duplicate()`
+(`redis.ts:25`) and **nothing ever quit it**. `destroy()` is now on the `Bus` interface, defaulted on `BusChannels`
+(drop handlers), and overridden by `BusRedis` to also `quit()` the connection it opened — fixing a pre-existing leak the
+iroh work merely made visible. Both casts in the API are gone.
+
+### The ALPN is no longer written twice
+
+`'directus/bus/0'` existed independently in `packages/memory/src/bus/lib/iroh.ts` and
+`api/src/iroh/lib/create-endpoint.ts`, and `IROH_ALPN` was read at two call sites that must agree exactly — a mismatch
+makes `acceptNext()` silently never yield, with nothing in the logs. `DEFAULT_ALPN` is now exported from
+`@directus/memory` and imported on the API side.
+
+### Smaller
+
+- `_cache.endpoint` + `_cache.peers` collapsed into one `IrohState | undefined`, so "both or neither" is structural
+  rather than a convention spread across four call sites.
+- Shutdown runs the iroh teardown concurrently with `database.destroy()` (ordered internally). Measured `SIGTERM` with
+  the peer alive: **251 ms → 102 ms**.
+- `directus iroh status` polls and returns as soon as the mesh is complete instead of always sleeping 5 s.
+- `createEndpoint` takes one `env` snapshot and threads it to its helpers instead of re-resolving `useEnv()` three
+  times.
+
+### A bug the cleanup surfaced
+
+`directus iroh status` counted **this node's own id** among the peers it expected to reach, so it could never report
+success — `IROH_PEERS` is meant to be identical on every node, and `BusIroh` filters its own address internally
+(`iroh.ts:96`) while the status command did not. Now filtered the same way. Confirmed against a live node:
+`1 of 1 peers connected`, exit 0, 2.2 s.
+
+### Deliberately skipped
+
+- **Extracting a shared `prefixConfigAvailable()`** for `irohConfigAvailable` / `redisConfigAvailable`. Six lines of a
+  well-understood convention, and the house pattern is self-contained per-service modules.
+- **`toArray()` instead of the manual array coercion.** `TYPE_MAP` already declares both variables as `'array'`, so it
+  would swap one form of defensiveness for another.
+- **Making `BusConfigIroh.endpoint` accept a `Promise<Endpoint>`** so `initIroh()` and the dynamic imports could
+  disappear entirely. This is the right long-term shape — see the limitation below — but it means moving `BusIroh`'s
+  constructor work into an async start path, which changes `publish()` behaviour during the bind window and would
+  invalidate the rung 2 verification. Worth doing deliberately, not as a cleanup.
+
+## Known limitation — embedded use
+
+`api/src/index.ts` (`export { createApp }`, the package `main`) does **not** call `initIroh()`, and it statically
+imports `app.js` → `cache.js` → `useBus()`. So with `IROH_*` set, `import '@directus/api'` throws during the import
+itself:
+
+```
+Iroh endpoint has not been initialized. `initIroh()` must be awaited during startup
+```
+
+Exporting `initIroh` from `index.ts` would not help — the throw happens while that module's own imports are being
+evaluated. The workaround is to initialize through the subpath first (`package.json` exports `'./*': './dist/*.js'`):
+
+```js
+const { initIroh } = await import('@directus/api/iroh/index');
+await initIroh();
+const { createApp } = await import('@directus/api');
+```
+
+The real fix is the `Promise<Endpoint>` change in "Deliberately skipped" above, which removes the ordering contract
+altogether. Until then this affects embedded importers only — `cli.js start` and `pnpm dev` both initialize correctly.
