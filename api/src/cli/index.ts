@@ -8,6 +8,9 @@ import count from './commands/count/index.js';
 import dbInstall from './commands/database/install.js';
 import dbMigrate from './commands/database/migrate.js';
 import init from './commands/init/index.js';
+import irohKey from './commands/iroh/key.js';
+import irohStatus from './commands/iroh/status.js';
+import irohTicket from './commands/iroh/ticket.js';
 import rolesCreate from './commands/roles/create.js';
 import { apply } from './commands/schema/apply.js';
 import { snapshot } from './commands/schema/snapshot.js';
@@ -35,6 +38,17 @@ export async function createCli(): Promise<Command> {
 	const securityCommand = program.command('security');
 	securityCommand.command('key:generate').description('Generate the app key').action(keyGenerate);
 	securityCommand.command('secret:generate').description('Generate the app secret').action(secretGenerate);
+
+	// Iroh
+	const irohCommand = program.command('iroh');
+	irohCommand.command('key').description('Generate a persistent iroh node identity').action(irohKey);
+
+	irohCommand
+		.command('ticket')
+		.description(`Print this node's endpoint ticket for peers to add to IROH_PEERS`)
+		.action(irohTicket);
+
+	irohCommand.command('status').description('Report which allowlisted peers are reachable').action(irohStatus);
 
 	const dbCommand = program.command('database');
 	dbCommand.command('install').description('Install the database').action(dbInstall);

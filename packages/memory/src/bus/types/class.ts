@@ -24,4 +24,12 @@ export interface Bus {
 	 * @param callback Callback to remove from the stack
 	 */
 	unsubscribe<T = unknown>(channel: string, callback: MessageHandler<T>): Promise<void>;
+
+	/**
+	 * Release everything the bus holds: registered handlers, and any connection it opened itself.
+	 *
+	 * The bus is unusable afterwards. Connections handed *to* the bus are left alone — it only
+	 * closes what it created.
+	 */
+	destroy(): Promise<void>;
 }

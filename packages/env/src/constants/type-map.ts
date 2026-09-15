@@ -49,6 +49,14 @@ export const TYPE_MAP: Record<string, EnvType> = {
 	REDIS_LOCK_NAMESPACE: 'string',
 	REDIS_COUNTERS_NAMESPACE: 'string',
 	REDIS_PERMISSIONS_NAMESPACE: 'string',
+
+	IROH_ENABLED: 'boolean',
+	IROH_SECRET_KEY: 'string',
+	IROH_PEERS: 'array',
+	IROH_RELAY_URLS: 'array',
+	IROH_BIND_ADDR: 'string',
+	IROH_ALPN: 'string',
+	IROH_BUS_NAMESPACE: 'string',
 	METRICS_HEALTH_CHECK_PREFIX: 'string',
 
 	METRICS_TOKENS: 'array',

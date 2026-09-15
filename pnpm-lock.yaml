@@ -969,6 +969,11 @@ overrides:
   vitest@3>vite: 7.3.2
   protobufjs: 7.5.6
 
+patchedDependencies:
+  '@number0/iroh@1.1.0':
+    hash: 8f65597655a45138d77329b6c9332fc8e34b47fc60d71369d1c0e010753c4e5f
+    path: patches/@number0__iroh@1.1.0.patch
+
 importers:
 
   .:
@@ -1135,6 +1140,9 @@ importers:
       '@netlify/api':
         specifier: 'catalog:'
         version: 14.0.14
+      '@number0/iroh':
+        specifier: 'catalog:'
+        version: 1.1.0(patch_hash=8f65597655a45138d77329b6c9332fc8e34b47fc60d71369d1c0e010753c4e5f)
       '@opentelemetry/sdk-trace-node':
         specifier: 'catalog:'
         version: 2.1.0(@opentelemetry/api@1.9.0)
@@ -2410,7 +2418,7 @@ importers:
         version: link:../utils
       '@number0/iroh':
         specifier: 'catalog:'
-        version: 1.1.0
+        version: 1.1.0(patch_hash=8f65597655a45138d77329b6c9332fc8e34b47fc60d71369d1c0e010753c4e5f)
       '@sesamecare-oss/redlock':
         specifier: 'catalog:'
         version: 1.4.0(ioredis@5.8.2)
@@ -18219,7 +18227,7 @@ snapshots:
   '@number0/iroh-win32-x64-msvc@1.1.0':
     optional: true
 
-  '@number0/iroh@1.1.0':
+  '@number0/iroh@1.1.0(patch_hash=8f65597655a45138d77329b6c9332fc8e34b47fc60d71369d1c0e010753c4e5f)':
     optionalDependencies:
       '@number0/iroh-android-arm-eabi': 1.1.0
       '@number0/iroh-android-arm64': 1.1.0

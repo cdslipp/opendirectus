@@ -1,20 +1,45 @@
 import { useEnv } from '@directus/env';
-import { type BusLocal, type BusRedis, createBus } from '@directus/memory';
+import { type BusLocal, type BusRedis, createBus, DEFAULT_ALPN } from '@directus/memory';
+import type { EndpointAddr, Endpoint as IrohEndpoint } from '@number0/iroh';
 import type { Redis } from 'ioredis';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { irohConfigAvailable, useEndpoint, usePeers } from '../../iroh/index.js';
 import { redisConfigAvailable, useRedis } from '../../redis/index.js';
-import { _cache, useBus } from './use-bus.js';
+import { _cache, destroyBus, useBus } from './use-bus.js';
 
 vi.mock('@directus/env');
+vi.mock('../../iroh/index.js');
 vi.mock('../../redis/index.js');
 vi.mock('@directus/memory');
 
+// Hoisted so the mock factory, which vitest lifts above the imports, can close over them
+const { useLogger, warn } = vi.hoisted(() => {
+	const warn = vi.fn();
+	return { warn, useLogger: vi.fn(() => ({ warn })) };
+});
+
+vi.mock('../../logger/index.js', () => ({ useLogger }));
+
 let mockBus: BusLocal | BusRedis;
+
+/** Put `useBus()` on the iroh branch. Only the env differs between these tests */
+const enableIroh = (
+	env: Record<string, unknown> = {},
+	endpoint = {} as unknown as IrohEndpoint,
+	peers: EndpointAddr[] = [],
+) => {
+	vi.mocked(irohConfigAvailable).mockReturnValue(true);
+	vi.mocked(useEndpoint).mockReturnValue(endpoint);
+	vi.mocked(usePeers).mockReturnValue(peers);
+	vi.mocked(useEnv).mockReturnValue(env as any);
+};
 
 beforeEach(() => {
 	mockBus = {} as unknown as BusLocal;
-	vi.mocked(createBus).mockReturnValue(mockBus);
+	vi.mocked(createBus).mockReturnValue(mockBus as any);
 	vi.mocked(useEnv).mockReturnValue({ REDIS_BUS_NAMESPACE: 'directus:bus' } as any);
+	vi.mocked(redisConfigAvailable).mockReturnValue(false);
+	vi.mocked(irohConfigAvailable).mockReturnValue(false);
 });
 
 afterEach(() => {
@@ -61,9 +86,7 @@ test('Creates Redis based bus with custom namespace from env', () => {
 	});
 });
 
-test('Creates Local bus if Redis configuration is unavailable', () => {
-	vi.mocked(redisConfigAvailable).mockReturnValue(false);
-
+test('Creates Local bus if neither Redis nor iroh configuration is available', () => {
 	useBus();
 
 	expect(createBus).toHaveBeenCalledWith({
@@ -74,10 +97,86 @@ test('Creates Local bus if Redis configuration is unavailable', () => {
 });
 
 test('Returns created bus', () => {
-	vi.mocked(redisConfigAvailable).mockReturnValue(false);
-
 	const bus = useBus();
 
 	expect(bus).toBe(_cache.bus);
 	expect(bus).toBe(mockBus);
+});
+
+test('Creates iroh based bus if iroh configuration is available', () => {
+	const mockEndpoint = {} as unknown as IrohEndpoint;
+	const mockPeers = [] as EndpointAddr[];
+	enableIroh({}, mockEndpoint, mockPeers);
+
+	useBus();
+
+	expect(createBus).toHaveBeenCalledWith(
+		expect.objectContaining({
+			type: 'iroh',
+			endpoint: mockEndpoint,
+			peers: mockPeers,
+			namespace: 'directus:bus',
+			alpn: DEFAULT_ALPN,
+		}),
+	);
+
+	expect(_cache.bus).toBe(mockBus);
+});
+
+test('Creates iroh based bus with custom namespace and alpn from env', () => {
+	enableIroh({ IROH_BUS_NAMESPACE: 'tenant1:bus', IROH_ALPN: 'directus/bus/9' });
+
+	useBus();
+
+	expect(createBus).toHaveBeenCalledWith(expect.objectContaining({ namespace: 'tenant1:bus', alpn: 'directus/bus/9' }));
+});
+
+test('Falls back to the ALPN the endpoint was bound on', () => {
+	enableIroh();
+
+	useBus();
+
+	// The endpoint advertises this exact string; a bus dialling a different one is never accepted
+	expect(vi.mocked(createBus).mock.calls[0]![0]).toHaveProperty('alpn', DEFAULT_ALPN);
+});
+
+test('Redis takes precedence when both transports are configured', () => {
+	vi.mocked(redisConfigAvailable).mockReturnValue(true);
+	vi.mocked(irohConfigAvailable).mockReturnValue(true);
+	vi.mocked(useRedis).mockReturnValue({} as unknown as Redis);
+
+	useBus();
+
+	expect(vi.mocked(createBus).mock.calls[0]![0]!.type).toBe('redis');
+	expect(useEndpoint).not.toHaveBeenCalled();
+});
+
+test('Does not touch the logger while building the iroh bus', () => {
+	// `useLogger()` constructs a `LogsStream`, which itself calls `useBus()`. Resolving the logger
+	// eagerly here recurses until the stack overflows, so the handler has to look it up lazily
+	enableIroh();
+
+	useBus();
+
+	expect(useLogger).not.toHaveBeenCalled();
+
+	// ...and only then, when something actually goes wrong
+	vi.mocked(createBus).mock.calls[0]![0]!.onError!(new Error('dial failed'));
+
+	expect(useLogger).toHaveBeenCalled();
+	expect(warn).toHaveBeenCalledWith(expect.any(Error), 'Iroh bus transport error');
+});
+
+test('destroyBus tears the bus down and clears the cache', async () => {
+	const destroy = vi.fn();
+	_cache.bus = { destroy } as unknown as BusLocal;
+
+	await destroyBus();
+
+	expect(destroy).toHaveBeenCalled();
+	expect(_cache.bus).toBeUndefined();
+});
+
+test('destroyBus is safe when no bus was ever created', async () => {
+	await expect(destroyBus()).resolves.toBeUndefined();
 });

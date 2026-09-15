@@ -12,8 +12,10 @@ import { once } from 'lodash-es';
 import qs from 'qs';
 import { shutdownAITelemetry } from './ai/telemetry/index.js';
 import createApp from './app.js';
+import { destroyBus } from './bus/index.js';
 import getDatabase from './database/index.js';
 import emitter from './emitter.js';
+import { destroyEndpoint } from './iroh/index.js';
 import { useLogger } from './logger/index.js';
 import { terminateAllBufferedCounters } from './telemetry/counter/use-buffered-counter.js';
 import { getAddress } from './utils/get-address.js';
@@ -140,8 +142,16 @@ export async function createServer(): Promise<http.Server> {
 		await terminateAllBufferedCounters();
 		await shutdownAITelemetry();
 
-		const database = getDatabase();
-		await database.destroy();
+		// The bus teardown is ordered (peers see a QUIC close rather than a link they only discover is
+		// dead when their read loop errors) but has no bearing on the database, so the two run
+		// together — shutdown costs the slower of them rather than their sum
+		await Promise.all([
+			(async () => {
+				await destroyBus();
+				await destroyEndpoint();
+			})(),
+			getDatabase().destroy(),
+		]);
 
 		logger.info('Database connections destroyed');
 	}

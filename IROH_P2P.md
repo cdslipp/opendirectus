@@ -175,6 +175,10 @@ These checks need to be generalized to something like `isDistributedSetup()` (Re
 staleness must be explicitly accepted and TTL-bounded. The permission-cache one is a correctness issue, not a
 nice-to-have.
 
+> **Correction (2026-09-14).** A flat `isDistributedSetup()` gate only works for `cache.ts` — the other two want a
+> shared _key-value store_, which iroh does not provide, and `CacheMulti` hardcodes a Redis bus internally. The
+> corrected plan is [IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md) step 6.
+
 ### What else rides the bus
 
 The bus is not just `websocket.event`. Verified channels in `api/src`:
@@ -517,14 +521,15 @@ TELEMETRY="false"
 
 ### The test ladder
 
-Each rung is independently verifiable; do not skip ahead.
+Each rung is independently verifiable; do not skip ahead. Rungs 2 and 3 are planned in detail in
+**[IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md)**.
 
-| Rung | Goal                                                                                                  | Status    |
-| ---- | ----------------------------------------------------------------------------------------------------- | --------- |
-| 0    | The fork boots unmodified; login and authed requests work                                             | ✅ done   |
-| 1    | `BusIroh` satisfies the `Bus` interface across two processes, outside Directus                        | ✅ done   |
-| 2    | Two Directus nodes, one shared SQLite file, no Redis; write on A → WebSocket push on B                | ← current |
-| 3    | `isDistributedSetup()` refactor (permission-cache correctness) **or** passkey Phase 1 — one, not both |           |
+| Rung | Goal                                                                                             | Status    |
+| ---- | ------------------------------------------------------------------------------------------------ | --------- |
+| 0    | The fork boots unmodified; login and authed requests work                                        | ✅ done   |
+| 1    | `BusIroh` satisfies the `Bus` interface across two processes, outside Directus                   | ✅ done   |
+| 2    | Two Directus nodes, one shared SQLite file, no Redis; write on A → WebSocket push on B           | ← current |
+| 3    | Distributed permission-cache correctness — see [IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md) step 6 |           |
 
 Rung 1 is deliberately outside Directus: the `Bus` contract is three methods, so `BusIroh` can be proven or killed
 against the existing `packages/memory/src/bus/lib/*.test.ts` suite plus a two-process harness, with no server involved.

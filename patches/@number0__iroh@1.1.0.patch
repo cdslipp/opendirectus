@@ -1,0 +1,15 @@
+diff --git a/package.json b/package.json
+index 682292d1706340163f5e833168c376d53bd8b68d..a7aecf3db13db469ca56f1aa5c1ae0e18b59669c 100644
+--- a/package.json
++++ b/package.json
+@@ -14,8 +14,8 @@
+   ],
+   "version": "1.1.0",
+   "type": "commonjs",
+-  "main": "iroh-js/index.js",
+-  "types": "iroh-js/index.d.ts",
++  "main": "index.js",
++  "types": "index.d.ts",
+   "engines": {
+     "node": ">= 20.3.0"
+   },

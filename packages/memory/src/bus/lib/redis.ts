@@ -38,6 +38,16 @@ export class BusRedis extends BusChannels {
 		await this.pub.publish(this.channelKey(channel), uint8ArrayToBuffer(binaryArray));
 	}
 
+	/**
+	 * @NOTE the subscriber connection is created by this class (`config.redis.duplicate()`), so this
+	 * class closes it. The publisher connection was handed in by the caller and is left alone.
+	 */
+	override async destroy(): Promise<void> {
+		this.handlers = {};
+
+		await this.sub.quit();
+	}
+
 	protected override async onFirstSubscribe(namespaced: string): Promise<void> {
 		await this.sub.subscribe(namespaced);
 	}

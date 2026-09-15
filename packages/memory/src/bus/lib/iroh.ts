@@ -13,7 +13,14 @@ const FRAME_HEADER_BYTES = 4;
  */
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
-const DEFAULT_ALPN = 'directus/bus/0';
+/**
+ * ALPN the bus negotiates with peers.
+ *
+ * @NOTE exported because whoever binds the `Endpoint` has to advertise this exact string — an
+ * endpoint bound on a different ALPN never yields a connection, and the mesh silently never forms.
+ */
+export const DEFAULT_ALPN = 'directus/bus/0';
+
 const RECONNECT_MIN_DELAY = 250;
 const RECONNECT_MAX_DELAY = 10_000;
 
@@ -130,7 +137,7 @@ export class BusIroh extends BusChannels {
 	 * @NOTE the `Endpoint` itself is owned by the caller and is deliberately left open — the same
 	 * endpoint may be shared with other protocols on different ALPNs.
 	 */
-	async destroy(): Promise<void> {
+	override async destroy(): Promise<void> {
 		this.stopped = true;
 
 		for (const link of this.links.values()) {

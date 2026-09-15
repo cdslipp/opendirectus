@@ -84,6 +84,16 @@ export abstract class BusChannels implements Bus {
 		});
 	}
 
+	/**
+	 * Drop every registered handler.
+	 *
+	 * Enough on its own for a transport that opens no connection of its own; the networked ones
+	 * override this and close what they opened first.
+	 */
+	async destroy(): Promise<void> {
+		this.handlers = {};
+	}
+
 	/** Called when a channel gains its first subscriber, for transports that register interest */
 	protected async onFirstSubscribe(_namespaced: string): Promise<void> {}
 
