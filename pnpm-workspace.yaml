@@ -6,6 +6,16 @@ packages:
   - packages/*
   - tests/*
 
+# The Node.js version pnpm downloads and runs every `pnpm run` / `pnpm exec` with, so the test suite
+# is reproducible on any machine without nvm/fnm/mise. Must be an exact semver - pnpm 10.16+ rejects
+# ranges. Keep in sync with `engines.node` in package.json, the Dockerfile's NODE_VERSION, and
+# packages/create-directus-project/lib/check-requirements.js.
+useNodeVersion: 22.23.2
+
+# The version pnpm assumes when evaluating `engines` during install. Without it the check runs
+# against whatever Node happens to be on PATH, before the managed runtime above is in play.
+nodeVersion: 22.23.2
+
 catalog:
   '@ai-sdk/anthropic': 3.0.58
   '@ai-sdk/devtools': 0.0.15
