@@ -1,5 +1,6 @@
 import type { Agent, ClientRequestArgs } from 'node:http';
 import { isIP } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { isDeniedIp } from './is-denied-ip.js';
 
 /**
@@ -34,7 +35,12 @@ export const agentWithIpValidation = (agent: Agent) => {
 		 */
 		if (isIP(host) !== 0 && isDeniedIp(host)) throw deniedError(host);
 
-		const socket = createConnection?.call(this, options, oncreate);
+		/*
+		 * @types/node 24 widened 'createConnection' into a union of overloads whose callbacks differ
+		 * only in parameter name, so forwarding 'oncreate' unchanged no longer resolves. The value
+		 * passed is exactly the one we received, so this is a type-level narrowing with no runtime effect.
+		 */
+		const socket = createConnection?.call(this, options, oncreate as (err: Error | null, socket: Duplex) => void);
 
 		// Unexpected, but in that case the request is denied to be on the safe side
 		if (!socket) {

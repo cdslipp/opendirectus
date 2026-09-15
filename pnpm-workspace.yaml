@@ -10,11 +10,7 @@ packages:
 # is reproducible on any machine without nvm/fnm/mise. Must be an exact semver - pnpm 10.16+ rejects
 # ranges. Keep in sync with `engines.node` in package.json, the Dockerfile's NODE_VERSION, and
 # packages/create-directus-project/lib/check-requirements.js.
-useNodeVersion: 22.23.2
-
-# The version pnpm assumes when evaluating `engines` during install. Without it the check runs
-# against whatever Node happens to be on PATH, before the managed runtime above is in play.
-nodeVersion: 22.23.2
+useNodeVersion: 24.21.0
 
 catalog:
   '@ai-sdk/anthropic': 3.0.58
@@ -132,7 +128,7 @@ catalog:
   '@types/mapbox__mapbox-gl-geocoder': 5.1.0
   '@types/mime-types': 3.0.1
   '@types/ms': 2.1.0
-  '@types/node': 22.13.14
+  '@types/node': 24.13.5
   '@types/nodemailer': 7.0.3
   '@types/object-hash': 3.0.6
   '@types/papaparse': 5.5.0
@@ -228,7 +224,7 @@ catalog:
   inquirer: 12.11.0
   ioredis: 5.8.2
   ip-matching: 2.1.2
-  isolated-vm: 5.0.3
+  isolated-vm: 6.2.0
   joi: 18.0.1
   js-yaml: 4.1.1
   js2xmlparser: 5.0.0
