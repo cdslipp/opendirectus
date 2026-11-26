@@ -3,7 +3,7 @@ import { type BusLocal, type BusRedis, createBus, DEFAULT_ALPN } from '@directus
 import type { EndpointAddr, Endpoint as IrohEndpoint } from '@number0/iroh';
 import type { Redis } from 'ioredis';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { irohConfigAvailable, useEndpoint, usePeers } from '../../iroh/index.js';
+import { irohConfigAvailable, irohReady } from '../../iroh/index.js';
 import { redisConfigAvailable, useRedis } from '../../redis/index.js';
 import { _cache, destroyBus, useBus } from './use-bus.js';
 
@@ -29,8 +29,7 @@ const enableIroh = (
 	peers: EndpointAddr[] = [],
 ) => {
 	vi.mocked(irohConfigAvailable).mockReturnValue(true);
-	vi.mocked(useEndpoint).mockReturnValue(endpoint);
-	vi.mocked(usePeers).mockReturnValue(peers);
+	vi.mocked(irohReady).mockResolvedValue({ endpoint, peers });
 	vi.mocked(useEnv).mockReturnValue(env as any);
 };
 
@@ -103,7 +102,7 @@ test('Returns created bus', () => {
 	expect(bus).toBe(mockBus);
 });
 
-test('Creates iroh based bus if iroh configuration is available', () => {
+test('Creates iroh based bus if iroh configuration is available', async () => {
 	const mockEndpoint = {} as unknown as IrohEndpoint;
 	const mockPeers = [] as EndpointAddr[];
 	enableIroh({}, mockEndpoint, mockPeers);
@@ -113,12 +112,15 @@ test('Creates iroh based bus if iroh configuration is available', () => {
 	expect(createBus).toHaveBeenCalledWith(
 		expect.objectContaining({
 			type: 'iroh',
-			endpoint: mockEndpoint,
-			peers: mockPeers,
 			namespace: 'directus:bus',
 			alpn: DEFAULT_ALPN,
 		}),
 	);
+
+	// Handed over unresolved, so the bus can be built before the endpoint has finished binding
+	const config = vi.mocked(createBus).mock.calls[0]![0] as { endpoint: unknown; peers: unknown };
+	await expect(config.endpoint).resolves.toBe(mockEndpoint);
+	await expect(config.peers).resolves.toBe(mockPeers);
 
 	expect(_cache.bus).toBe(mockBus);
 });
@@ -148,7 +150,7 @@ test('Redis takes precedence when both transports are configured', () => {
 	useBus();
 
 	expect(vi.mocked(createBus).mock.calls[0]![0]!.type).toBe('redis');
-	expect(useEndpoint).not.toHaveBeenCalled();
+	expect(irohReady).not.toHaveBeenCalled();
 });
 
 test('Does not touch the logger while building the iroh bus', () => {

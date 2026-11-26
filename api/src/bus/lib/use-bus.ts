@@ -1,6 +1,6 @@
 import { useEnv } from '@directus/env';
 import { type Bus, createBus, DEFAULT_ALPN } from '@directus/memory';
-import { irohConfigAvailable, useEndpoint, usePeers } from '../../iroh/index.js';
+import { irohConfigAvailable, irohReady } from '../../iroh/index.js';
 import { useLogger } from '../../logger/index.js';
 import { redisConfigAvailable, useRedis } from '../../redis/index.js';
 
@@ -30,10 +30,14 @@ export const useBus = () => {
 			namespace: (env['REDIS_BUS_NAMESPACE'] as string) ?? 'directus:bus',
 		});
 	} else if (irohConfigAvailable()) {
+		// Handed over as promises: this runs at module scope during the import graph, and binding is
+		// async. The bus delivers locally straight away and joins the mesh once the bind lands
+		const iroh = irohReady();
+
 		_cache.bus = createBus({
 			type: 'iroh',
-			endpoint: useEndpoint(),
-			peers: usePeers(),
+			endpoint: iroh.then((state) => state.endpoint),
+			peers: iroh.then((state) => state.peers),
 			namespace: (env['IROH_BUS_NAMESPACE'] as string) ?? 'directus:bus',
 			// Resolved here rather than left to the bus default, because the endpoint was bound on this
 			// same value. The two must agree exactly or no connection is ever accepted

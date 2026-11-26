@@ -2,8 +2,8 @@ import { useEnv } from '@directus/env';
 import type { Endpoint, EndpointAddr } from '@number0/iroh';
 import { irohConfigAvailable } from '../utils/iroh-config-available.js';
 
-/** Everything `initIroh` sets up. Present or absent as a unit — never half-built */
-interface IrohState {
+/** Everything `irohReady` sets up. Present or absent as a unit — never half-built */
+export interface IrohState {
 	endpoint: Endpoint;
 	peers: EndpointAddr[];
 }
@@ -11,26 +11,63 @@ interface IrohState {
 /**
  * Memoization cache for useEndpoint / usePeers
  *
- * @see {@link initIroh}
+ * `iroh` is set once binding has finished; `pending` is the in-flight bind, so concurrent callers
+ * share one endpoint instead of each binding their own.
+ *
+ * @see {@link irohReady}
  */
-export const _cache: { iroh: IrohState | undefined } = {
+export const _cache: { iroh: IrohState | undefined; pending: Promise<IrohState> | undefined } = {
 	iroh: undefined,
+	pending: undefined,
 };
 
 /**
- * Bind the shared iroh endpoint, if iroh is configured.
+ * Bind the shared iroh endpoint, or join a bind that is already in progress.
  *
- * @NOTE this has to be awaited *before* the server's import graph is evaluated, which is why
- * `start.ts` and `cli/run.ts` call it and then import the rest dynamically. `Endpoint.bind` is async
- * while `useBus()` is synchronous and runs at module scope (see `cache.ts` and
- * `services/graphql/schema-cache.ts`), so there is no later point at which an awaited endpoint could
- * be handed to the bus.
+ * The bus takes the endpoint as a promise, so nothing has to have awaited this before the import
+ * graph loads — `useBus()` can run at module scope in `cache.ts` and the bus comes up once the bind
+ * lands. That is what lets `import '@directus/api'` work with iroh configured.
+ *
+ * @NOTE only call this once iroh is known to be configured; see `initIroh` for the guarded form.
+ */
+export const irohReady = (): Promise<IrohState> => {
+	if (_cache.iroh) return Promise.resolve(_cache.iroh);
+	if (_cache.pending) return _cache.pending;
+
+	const pending: Promise<IrohState> = bind().then(
+		(state) => {
+			// `destroyEndpoint()` may have run while this was binding; don't resurrect the state it cleared
+			if (_cache.pending === pending) _cache.iroh = state;
+			return state;
+		},
+		(error) => {
+			// Let a later call retry rather than replaying the same failure forever
+			if (_cache.pending === pending) _cache.pending = undefined;
+			throw error;
+		},
+	);
+
+	_cache.pending = pending;
+
+	return pending;
+};
+
+/**
+ * Bind the shared iroh endpoint up front, if iroh is configured.
+ *
+ * Not required for correctness — the bus waits on {@link irohReady} itself — but `start.ts` and
+ * `cli/run.ts` await it so a bad key, malformed peer list or failed bind stops the process at boot
+ * with the real error, rather than surfacing later as bus transport warnings.
  *
  * Safe to call more than once and a no-op when iroh isn't configured.
  */
 export const initIroh = async (): Promise<void> => {
-	if (_cache.iroh || irohConfigAvailable() === false) return;
+	if (irohConfigAvailable() === false) return;
 
+	await irohReady();
+};
+
+const bind = async (): Promise<IrohState> => {
 	// Loaded only once iroh is known to be configured. `@number0/iroh` is a native addon: requiring
 	// it costs ~10MB of RSS and spawns a tokio worker per core, which every Directus process would
 	// otherwise pay for a transport it isn't using
@@ -45,12 +82,12 @@ export const initIroh = async (): Promise<void> => {
 	// at the first publish
 	const peers = parsePeers((env['IROH_PEERS'] as unknown[] | undefined) ?? []);
 
-	_cache.iroh = { endpoint: await createEndpoint(), peers };
+	return { endpoint: await createEndpoint(), peers };
 };
 
 const useIroh = (): IrohState => {
 	if (_cache.iroh === undefined) {
-		throw new Error('Iroh endpoint has not been initialized. `initIroh()` must be awaited during startup');
+		throw new Error('Iroh endpoint has not been bound yet. Await `initIroh()` or `irohReady()` first');
 	}
 
 	return _cache.iroh;
@@ -77,11 +114,16 @@ export const usePeers = (): EndpointAddr[] => useIroh().peers;
  * different ALPNs — so shutdown has to close it explicitly.
  */
 export const destroyEndpoint = async (): Promise<void> => {
-	const iroh = _cache.iroh;
-
-	if (iroh === undefined) return;
+	const pending = _cache.pending;
 
 	_cache.iroh = undefined;
+	_cache.pending = undefined;
 
-	await iroh.endpoint.close();
+	if (pending === undefined) return;
+
+	// A bind still in flight has to finish before there is anything to close. A failed one left
+	// nothing open
+	const iroh = await pending.catch(() => undefined);
+
+	await iroh?.endpoint.close();
 };

@@ -313,3 +313,82 @@ test('Frames a payload the receiver can deserialize', async () => {
 	expect(new DataView(frame.buffer).getUint32(0)).toBe(payload.byteLength);
 	expect(deserialize(frame.subarray(4))).toEqual({ c: 'test:channel', p: 42 });
 });
+
+test('Accepts an endpoint and peer list that are still resolving', async () => {
+	let resolveEndpoint: ((endpoint: Endpoint) => void) | undefined;
+
+	const endpoint = new Promise<Endpoint>((resolve) => {
+		resolveEndpoint = resolve;
+	});
+
+	bus = new BusIroh({ endpoint, peers: Promise.resolve([addr(PEER_ID)]), namespace: 'test' });
+
+	// Usable straight away: local subscribers hear publishes before the endpoint exists
+	const callback = vi.fn();
+	await bus.subscribe('channel', callback);
+	await bus.publish('channel', 'early');
+
+	expect(callback).toHaveBeenCalledWith('early');
+	expect(fake.endpoint.acceptNext).not.toHaveBeenCalled();
+
+	resolveEndpoint?.(fake.endpoint);
+	await bus.ready;
+
+	await vi.waitFor(() => expect(bus.connectedPeers()).toEqual([PEER_ID]));
+});
+
+test('Reports a failed endpoint and stays local-only', async () => {
+	const onError = vi.fn();
+	const failure = new Error('bind failed');
+
+	bus = new BusIroh({ endpoint: Promise.reject(failure), peers: [], namespace: 'test', onError });
+
+	await expect(bus.ready).resolves.toBeUndefined();
+	expect(onError).toHaveBeenCalledWith(failure);
+
+	const callback = vi.fn();
+	await bus.subscribe('channel', callback);
+	await bus.publish('channel', 'still works');
+
+	expect(callback).toHaveBeenCalledWith('still works');
+});
+
+test('Never starts if destroyed while the endpoint is resolving', async () => {
+	let resolveEndpoint: ((endpoint: Endpoint) => void) | undefined;
+
+	const endpoint = new Promise<Endpoint>((resolve) => {
+		resolveEndpoint = resolve;
+	});
+
+	bus = new BusIroh({ endpoint, peers: [addr(`${SELF_ID}zzz`)], namespace: 'test' });
+
+	await bus.destroy();
+
+	resolveEndpoint?.(fake.endpoint);
+	await bus.ready;
+
+	expect(fake.endpoint.acceptNext).not.toHaveBeenCalled();
+	expect(fake.endpoint.connect).not.toHaveBeenCalled();
+});
+
+test('Does not report connections that were closed deliberately', async () => {
+	const onError = vi.fn();
+	const dialer = createFakeEndpoint();
+
+	vi.mocked(dialer.endpoint.connect)
+		.mockRejectedValueOnce(
+			new Error(
+				'ReadError(ConnectionLost(ApplicationClosed(ApplicationClose { error_code: 0, reason: b"shutdown" })))',
+			),
+		)
+		.mockRejectedValueOnce(new Error('ConnectionLost(LocallyClosed)'))
+		.mockRejectedValueOnce(
+			new Error('ConnectionLost(ApplicationClosed(ApplicationClose { error_code: 1, reason: b"unauthorized" }))'),
+		);
+
+	bus = new BusIroh({ endpoint: dialer.endpoint, peers: [addr(`${SELF_ID}zzz`)], namespace: 'test', onError });
+
+	// Only the rejection — a non-zero close code — is a fault worth surfacing
+	await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1), { timeout: 5000 });
+	expect(onError.mock.calls[0]![0].message).toContain('error_code: 1');
+});

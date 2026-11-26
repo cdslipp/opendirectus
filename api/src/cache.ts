@@ -3,6 +3,7 @@ import { useEnv } from '@directus/env';
 import type { SchemaOverview } from '@directus/types';
 import Keyv, { type KeyvOptions } from 'keyv';
 import { useBus } from './bus/index.js';
+import { irohConfigAvailable } from './iroh/index.js';
 import { useLogger } from './logger/index.js';
 import { clearCache as clearPermissionCache } from './permissions/cache.js';
 import { redisConfigAvailable } from './redis/index.js';
@@ -34,11 +35,9 @@ interface CacheMessage {
 	autoPurgeCache: boolean | undefined;
 }
 
-interface CacheMessage {
-	autoPurgeCache: boolean | undefined;
-}
-
-if (redisConfigAvailable() && !messengerSubscribed) {
+// Any transport that reaches other nodes needs this, not just Redis — under iroh a node would
+// otherwise keep serving the schema it had before another node changed it, until restarted
+if ((redisConfigAvailable() || irohConfigAvailable()) && !messengerSubscribed) {
 	messengerSubscribed = true;
 
 	messenger.subscribe<CacheMessage>('schemaChanged', async (opts) => {
@@ -48,6 +47,12 @@ if (redisConfigAvailable() && !messengerSubscribed) {
 
 		await localSchemaCache?.clear();
 		memorySchemaCache = null;
+
+		// Permissions are computed against the schema, so entries built from the old one are stale too.
+		// The publisher's own clear already propagates through the permission cache, but it can land
+		// before this message, leaving a window where a permission is recomputed on the old schema and
+		// cached. Clearing again after the schema is dropped closes it
+		await clearPermissionCache();
 	});
 }
 
@@ -62,6 +67,15 @@ export function getCache(): {
 		validateEnv(['CACHE_NAMESPACE', 'CACHE_TTL', 'CACHE_STORE']);
 		cache = getKeyvInstance(env['CACHE_STORE'] as Store, getMilliseconds(env['CACHE_TTL']));
 		cache.on('error', (err) => logger.warn(err, `[cache] ${err}`));
+
+		// Iroh distributes invalidations for schema and permissions, but item writes only purge the data
+		// cache of the node that handled them. Without a shared store, other nodes serve stale responses
+		// until CACHE_TTL expires
+		if (irohConfigAvailable() && redisConfigAvailable() === false) {
+			logger.warn(
+				`[cache] CACHE_ENABLED with the iroh bus: each node caches responses in its own memory, and a write on one node does not purge the others. Responses may be up to CACHE_TTL (${env['CACHE_TTL']}) stale on other nodes`,
+			);
+		}
 	}
 
 	if (systemCache === null) {

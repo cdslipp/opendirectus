@@ -53,8 +53,11 @@ export interface BusConfigIroh extends BusConfigAbstract {
 	/**
 	 * Bound iroh endpoint used to reach peers. Its lifecycle is owned by the caller — the bus never
 	 * closes it, so the same endpoint can be shared with other protocols on different ALPNs.
+	 *
+	 * May be a promise for an endpoint that is still binding. The bus is usable immediately — it
+	 * delivers to local subscribers and starts connecting once the endpoint resolves.
 	 */
-	endpoint: Endpoint;
+	endpoint: Endpoint | Promise<Endpoint>;
 
 	/**
 	 * Addresses of the peer nodes allowed on this bus. This doubles as the ACL: connections from an
@@ -65,8 +68,10 @@ export interface BusConfigIroh extends BusConfigAbstract {
 	 *
 	 * @NOTE the bus carries server logs, collaborative editing operations and full schema payloads.
 	 * Only trusted infrastructure nodes belong here — never a user-run device.
+	 *
+	 * May be a promise, resolved alongside `endpoint`.
 	 */
-	peers: EndpointAddr[];
+	peers: EndpointAddr[] | Promise<EndpointAddr[]>;
 
 	/**
 	 * Used to prefix the channel names

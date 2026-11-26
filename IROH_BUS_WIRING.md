@@ -5,9 +5,11 @@ How `BusIroh` gets from "a proven library" to "carrying real Directus traffic be
 > Companion to [IROH_P2P.md](./IROH_P2P.md), which covers the design and the ladder this plan climbs. Rung 1 is done and
 > verified; this doc is rungs 2 and 3.
 
-> **Status — 2026-09-14.** Steps 1–5 **implemented and verified**; rung 2 passes. Step 6 (the distributed
-> permission/schema cache) is **still open** and is the remaining blocker for multi-node production use. See
-> [Results](#results) at the end.
+> **Status — 2026-09-29.** Steps 1–6 **implemented and verified**; rungs 2 and 3 pass. The embedded-use limitation is
+> fixed too. Before running multi-node, read [Production readiness](#production-readiness): it lists what a deployment
+> still has to provide itself. [Results](#results) are at the end.
+>
+> _Previously (2026-09-14):_ steps 1–5 done and rung 2 passing, with step 6 open and blocking multi-node use.
 
 ## What is actually missing
 
@@ -165,6 +167,11 @@ Operating this is impossible without it. New `api/src/cli/commands/iroh/`:
 
 ## Step 6 — the distributed-cache correction (rung 3)
 
+> **Implemented 2026-09-29**, with one deviation from the plan below. `CacheMulti` was left alone. It still builds its
+> own Redis bus, and that stays correct for Redis deployments. The new invalidation-only cache is a separate class,
+> `CacheLocalBus`, and it takes the shared bus injected, so there's no reason to change `CacheMulti`'s constructor. See
+> [Results → Step 6](#step-6--what-was-built).
+
 **IROH_P2P.md is wrong about this and the plan is corrected here.** That doc says to generalize `redisConfigAvailable()`
 into `isDistributedSetup()` at three call sites. That works at one of them and does not work at the other two.
 
@@ -294,6 +301,9 @@ Rung 2 — two nodes on one SQLite file, no Redis, relays disabled:
 
 ### Step 6 is not optional, and rung 2 demonstrated why
 
+> **Resolved 2026-09-29.** Kept here as the record of why step 6 exists. See
+> [Step 6 — what was built](#step-6--what-was-built).
+
 Creating a collection on A left node B unable to serve a subscription to it: B's schema cache never learned about it,
 because `api/src/cache.ts:41` gates the `schemaChanged` subscription on `redisConfigAvailable()`, which is false under
 iroh. B only picked it up after a restart. The same gate leaves the permission cache stale on peer nodes.
@@ -365,12 +375,16 @@ success — `IROH_PEERS` is meant to be identical on every node, and `BusIroh` f
   well-understood convention, and the house pattern is self-contained per-service modules.
 - **`toArray()` instead of the manual array coercion.** `TYPE_MAP` already declares both variables as `'array'`, so it
   would swap one form of defensiveness for another.
-- **Making `BusConfigIroh.endpoint` accept a `Promise<Endpoint>`** so `initIroh()` and the dynamic imports could
-  disappear entirely. This is the right long-term shape — see the limitation below — but it means moving `BusIroh`'s
-  constructor work into an async start path, which changes `publish()` behaviour during the bind window and would
-  invalidate the rung 2 verification. Worth doing deliberately, not as a cleanup.
+- **Making `BusConfigIroh.endpoint` accept a `Promise<Endpoint>`** (_since done, see
+  [Embedded use — fixed](#embedded-use--fixed)_) so `initIroh()` and the dynamic imports could disappear entirely. This
+  is the right long-term shape — see the limitation below — but it means moving `BusIroh`'s constructor work into an
+  async start path, which changes `publish()` behaviour during the bind window and would invalidate the rung 2
+  verification. Worth doing deliberately, not as a cleanup.
 
 ## Known limitation — embedded use
+
+> **Fixed 2026-09-29.** See [Embedded use — fixed](#embedded-use--fixed). The original description follows for the
+> record.
 
 `api/src/index.ts` (`export { createApp }`, the package `main`) does **not** call `initIroh()`, and it statically
 imports `app.js` → `cache.js` → `useBus()`. So with `IROH_*` set, `import '@directus/api'` throws during the import
@@ -391,3 +405,118 @@ const { createApp } = await import('@directus/api');
 
 The real fix is the `Promise<Endpoint>` change in "Deliberately skipped" above, which removes the ordering contract
 altogether. Until then this affects embedded importers only — `cli.js start` and `pnpm dev` both initialize correctly.
+
+## Step 6 — what was built
+
+| File                                         | Change                                                                                                        |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `packages/memory/src/cache/lib/local-bus.ts` | New `CacheLocalBus`, which keeps an in-memory copy per node and broadcasts invalidations over an injected bus |
+| `packages/memory/src/cache/types/config.ts`  | `CacheConfigLocalBus` (`type: 'local-bus'`) added to the `CacheConfig` union                                  |
+| `api/src/permissions/cache.ts`               | Redis → `multi` (unchanged); iroh → `local-bus` on the shared bus; else `local`                               |
+| `api/src/cache.ts`                           | `schemaChanged` subscription gated on Redis **or** iroh; subscriber now also clears the permission cache      |
+
+**`set` does not broadcast; only `delete` and `clear` do.** `CacheMulti` broadcasts on `set` because a shared L2 holds
+the new value. With no L2, every node fills its own cache on a miss. If `set` broadcast, a fill on A would evict the key
+on B, B's refill would evict it on A, and a hot key would bounce between nodes forever. `delete` and `clear` are the
+operations that mean "this is stale", so they're the only ones that propagate. Echo suppression uses the existing
+`CacheMultiMessageClear` shape and `processId()`, the same as `CacheMulti`.
+
+**Why the subscriber clears permissions again.** The node that changed the schema already clears the permission cache
+cluster-wide through `CacheLocalBus`. But that message and `schemaChanged` travel separately. If the permission clear
+arrives first, B can recompute a permission against its _old_ schema and cache it. Clearing again after the schema is
+dropped closes that window.
+
+## Embedded use — fixed
+
+`BusConfigIroh.endpoint` and `.peers` now also accept promises. `BusIroh` delivers to local subscribers immediately and
+starts accepting and dialing once the endpoint resolves (`bus.ready`). This needed no queueing. Before the endpoint
+exists there are no peer links to write to, which is the same state as a bus whose peers haven't connected yet, and
+fire-and-forget delivery promises nothing more. A bus destroyed while the endpoint is still binding never starts. A
+failed bind goes to `onError` and leaves the bus local-only.
+
+On the API side, `irohReady()` in `api/src/iroh/lib/use-endpoint.ts` memoizes a single in-flight bind. `useBus()` passes
+it to the bus unresolved, so `useBus()` no longer depends on anything having run first. A failed bind clears the memo so
+a later call can retry. `destroyEndpoint()` waits for a bind in flight before closing it, so a bind that finishes late
+can't put a closed endpoint back.
+
+`start.ts` and `cli/run.ts` still `await initIroh()`. They no longer need to for correctness. They keep it so a bad key,
+a malformed peer list or a failed bind stops the process at boot with the real error, instead of surfacing later as bus
+transport warnings.
+
+Verified live: a script that just runs `await import('@directus/api')` with iroh configured imports successfully, joins
+a running node's mesh, and calls `createApp()`, without ever calling `initIroh()`.
+
+## Clean closes are no longer logged as errors
+
+A peer that shut down normally left two WARN-level stack traces on every surviving node:
+`ApplicationClose { error_code: 0, reason: "shutdown" }` from the read loop and `ConnectionLost(LocallyClosed)` from the
+dial loop. In a rolling deploy that is noise that buries real faults. `BusIroh.report()` now skips both. The bindings
+expose every failure as a `GenericFailure` whose message is Rust `Debug` output, so the check has to match on the
+message. The match is deliberately narrow, so if that format changes, clean closes get noisy again rather than real
+faults getting hidden. A close with a non-zero code, such as `unauthorized`, is still reported.
+
+## Rung 3 — verification (2026-09-29)
+
+Same setup as rung 2: two nodes on one SQLite file (a copy of the dev DB), no Redis, relays disabled, and
+`CACHE_ENABLED=false`. The script warms B's caches first, so a pass means B's cache was actually invalidated, not just
+empty.
+
+| #   | Check                                                             | Step 6 reverted | With step 6 |
+| --- | ----------------------------------------------------------------- | --------------- | ----------- |
+| 1   | Create collection on A                                            | ✅              | ✅          |
+| 2   | B serves the new collection without a restart                     | ❌ 403          | ✅          |
+| 3   | WebSocket subscriber on B gets a create on that collection from A | ❌              | ✅          |
+| 4   | B serves a field added on A                                       | ❌ 403          | ✅          |
+| 5   | Permission granted on A → B allows the read                       | ❌ 403          | ✅          |
+| 6   | Permission revoked on A → B denies the read it had cached         | (vacuous)       | ✅ 403      |
+| 7   | Permission re-granted on B → A allows the read it had denied      | ❌ 403          | ✅          |
+
+The control column was produced by reverting only `api/src/cache.ts` and `api/src/permissions/cache.ts` and restarting
+both nodes, which shows the test detects the bug it targets.
+
+| Check                                              | Result                                          |
+| -------------------------------------------------- | ----------------------------------------------- |
+| `packages/memory` suite                            | 175/175                                         |
+| `packages/memory` two-process QUIC harness         | 6/6                                             |
+| Full `api` suite                                   | 3488 passed, 0 failed                           |
+| New/changed API tests (`iroh`, `bus`, permissions) | 49/49                                           |
+| Embedded `import '@directus/api'` with iroh set    | imports, joins mesh, `createApp()` OK           |
+| `SIGTERM`                                          | clean exit, 135 ms; surviving peer logs no WARN |
+| Typecheck of every touched file, eslint, prettier  | clean                                           |
+
+## Production readiness
+
+What the iroh bus provides, and what a multi-node deployment still has to provide itself.
+
+**Handled:**
+
+- Realtime events, schema changes, and permission changes reach every node (rungs 2 and 3).
+- Unknown nodes are refused at the connection (the `EndpointId` allowlist).
+- Nodes reconnect with backoff after a peer restarts, and shut down cleanly on `SIGTERM`.
+- The API can be embedded with iroh configured.
+- Deployments without iroh are unaffected: the native addon is never loaded.
+
+**Your responsibility:**
+
+1. **One shared database.** Every node must read and write the same database (PostgreSQL, MySQL, …). Rungs 2 and 3
+   shared one SQLite file on one machine; that works for testing, not for production. Replicating the database between
+   nodes is still an open question (IROH_P2P.md → Open Questions).
+2. **Leave `CACHE_ENABLED` off**, or accept responses that are up to `CACHE_TTL` stale. Iroh distributes invalidations,
+   not a store. Item writes purge the response cache only on the node that handled them. The API logs a warning at
+   startup when `CACHE_ENABLED` is combined with iroh and no Redis. (Upstream has the same issue with
+   `CACHE_STORE=memory`; there the fix is a Redis cache store.)
+3. **Rate limiting is per node.** `RATE_LIMITER_STORE=memory` counts per process, so the effective cluster limit is _n_
+   × the configured limit.
+4. **Locks and scheduled jobs are per node.** `use-lock` falls back to in-process locks. Scheduled work is deduplicated
+   through `SYNCHRONIZATION_STORE` (`utils/schedule.ts` → `SynchronizedClock`), so with the memory store **every node
+   runs every schedule**. That includes scheduled flows and system jobs such as retention and TUS cleanup. Keep Redis
+   for `SYNCHRONIZATION_STORE`, or accept duplicate runs.
+5. **Delivery is fire-and-forget.** A node that's disconnected misses the events sent while it was down and gets no
+   replay, the same as Redis pub/sub. WebSocket clients connected to that node miss those pushes.
+6. **Relays.** `IROH_RELAY_URLS=disabled` needs every node to reach the others directly at its `IROH_BIND_ADDR`. Across
+   NATs, use n0's public relays or host your own.
+7. **Mesh size.** Every node connects to every other, so connections grow as *n*². That's fine for 3–10 trusted infra
+   nodes. Reconsider it past about 20.
+
+**Before you rely on it**, run `directus iroh status` on each node after deploying. It exits non-zero if any allowlisted
+peer is unreachable.

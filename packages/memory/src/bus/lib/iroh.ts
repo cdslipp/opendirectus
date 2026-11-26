@@ -62,7 +62,6 @@ interface PeerLink {
  * joined by trusted infrastructure — never by a user-run device.
  */
 export class BusIroh extends BusChannels {
-	private endpoint: Endpoint;
 	private compression: boolean;
 	private compressionMinSize: number;
 	private alpn: number[];
@@ -73,13 +72,17 @@ export class BusIroh extends BusChannels {
 	/** Live connections, keyed by peer endpoint id */
 	private links: Map<string, PeerLink>;
 
-	private selfId: string;
 	private stopped = false;
+
+	/**
+	 * Settles once the bus has an endpoint and has started connecting to its peers. Never rejects —
+	 * a failure to obtain the endpoint is passed to `onError` and leaves the bus local-only.
+	 */
+	readonly ready: Promise<void>;
 
 	constructor(config: Omit<BusConfigIroh, 'type'>) {
 		super(config.namespace);
 
-		this.endpoint = config.endpoint;
 		this.compression = config.compression ?? true;
 		this.compressionMinSize = config.compressionMinSize ?? 1000;
 		this.alpn = Array.from(stringToUint8Array(config.alpn ?? DEFAULT_ALPN));
@@ -88,22 +91,46 @@ export class BusIroh extends BusChannels {
 		this.links = new Map();
 		this.peers = new Map();
 
-		this.selfId = this.endpoint.id().toString();
+		this.ready = this.start(config.endpoint, config.peers);
+	}
 
-		for (const addr of config.peers) {
+	/**
+	 * Wait for the endpoint, then start accepting and dialing.
+	 *
+	 * @NOTE publishing before this finishes is fine and needs no queueing: messages reach local
+	 * subscribers immediately, and there are no peer links yet to write to — exactly the state of a
+	 * bus whose peers simply haven't connected. Fire-and-forget delivery doesn't promise more.
+	 */
+	private async start(endpointConfig: BusConfigIroh['endpoint'], peersConfig: BusConfigIroh['peers']): Promise<void> {
+		let endpoint: Endpoint;
+		let peers: EndpointAddr[];
+
+		try {
+			[endpoint, peers] = await Promise.all([endpointConfig, peersConfig]);
+		} catch (error) {
+			this.report(error);
+			return;
+		}
+
+		// Destroyed while the endpoint was still binding
+		if (this.stopped === true) return;
+
+		const selfId = endpoint.id().toString();
+
+		for (const addr of peers) {
 			const id = addr.id().toString();
 			// Tolerate the node's own address appearing in the peer list — a shared env var listing
 			// every node in the cluster is the expected way to configure this
-			if (id !== this.selfId) this.peers.set(id, addr);
+			if (id !== selfId) this.peers.set(id, addr);
 		}
 
-		void this.acceptLoop();
+		void this.acceptLoop(endpoint);
 
 		for (const [id, addr] of this.peers) {
 			// Deterministic dialer: of any two peers, only the one with the lexicographically smaller
 			// id dials. Both sides dialing would open two connections per pair and every message
 			// would be delivered twice.
-			if (this.selfId < id) void this.dialLoop(id, addr);
+			if (selfId < id) void this.dialLoop(endpoint, id, addr);
 		}
 	}
 
@@ -159,10 +186,10 @@ export class BusIroh extends BusChannels {
 	 * @NOTE the handshake has to complete before `remoteId()` is known, so an unauthorized peer gets
 	 * as far as an established QUIC connection before being closed. It never reaches a stream.
 	 */
-	private async acceptLoop(): Promise<void> {
+	private async acceptLoop(endpoint: Endpoint): Promise<void> {
 		while (this.stopped === false) {
 			try {
-				const incoming = await this.endpoint.acceptNext();
+				const incoming = await endpoint.acceptNext();
 
 				// The endpoint has been closed
 				if (incoming === null) return;
@@ -216,12 +243,12 @@ export class BusIroh extends BusChannels {
 	}
 
 	/** Keep one connection open to the given peer, redialing with backoff whenever it drops */
-	private async dialLoop(peerId: string, addr: EndpointAddr): Promise<void> {
+	private async dialLoop(endpoint: Endpoint, peerId: string, addr: EndpointAddr): Promise<void> {
 		let delay = RECONNECT_MIN_DELAY;
 
 		while (this.stopped === false) {
 			try {
-				const connection = await this.endpoint.connect(addr, this.alpn);
+				const connection = await endpoint.connect(addr, this.alpn);
 				const stream = await connection.openBi();
 
 				// Establishes the stream on the wire so the peer's acceptBi() resolves
@@ -318,12 +345,28 @@ export class BusIroh extends BusChannels {
 	 * Surface a transport error to the caller.
 	 *
 	 * Dropped connections and failed dials are expected during a shutdown, so they're suppressed
-	 * once `destroy()` has run rather than reported as faults.
+	 * once `destroy()` has run rather than reported as faults. So is a connection that ended
+	 * deliberately — a peer restarting closes cleanly, and reporting that turns every routine
+	 * deploy into a pair of stack traces per node.
 	 */
 	private report(error: unknown): void {
-		if (this.stopped === false) this.onError(error);
+		if (this.stopped === false && isCleanClose(error) === false) this.onError(error);
 	}
 }
+
+/**
+ * Whether an error is just the far side of an intentional close: the peer closed with `CLOSE_OK`, or
+ * this node closed the connection itself (`drop`, a replaced link).
+ *
+ * @NOTE the bindings surface every failure as a `GenericFailure` whose message is the Rust `Debug`
+ * form of the error, so the message is the only thing to go on. The match is deliberately narrow — a
+ * change in that format makes clean closes noisy again, never hides a real fault.
+ */
+const isCleanClose = (error: unknown): boolean => {
+	const message = error instanceof Error ? error.message : String(error);
+
+	return message.includes('LocallyClosed') || /ApplicationClose \{ error_code: 0,/.test(message);
+};
 
 /** Close a connection with a human-readable reason, tolerating one that has already gone away */
 const closeWith = (connection: Connection, code: bigint, reason: string): void => {

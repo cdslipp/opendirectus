@@ -1,4 +1,5 @@
 import type { Redis } from 'ioredis';
+import type { Bus } from '../../bus/types/class.js';
 
 export interface CacheConfigAbstract {
 	/**
@@ -7,8 +8,9 @@ export interface CacheConfigAbstract {
 	 * `local` - Local memory
 	 * `redis` - Redis instance
 	 * `multi` - Multi-stage cache. In-memory as L1, Redis as L2
+	 * `local-bus` - In-memory on every node, with invalidations propagated over a message bus
 	 */
-	type: 'local' | 'redis' | 'multi';
+	type: 'local' | 'redis' | 'multi' | 'local-bus';
 }
 
 export interface CacheConfigLocal extends CacheConfigAbstract {
@@ -70,4 +72,24 @@ export interface CacheConfigMulti extends CacheConfigAbstract {
 	redis: Omit<CacheConfigRedis, 'type'>;
 }
 
-export type CacheConfig = CacheConfigLocal | CacheConfigRedis | CacheConfigMulti;
+export interface CacheConfigLocalBus extends CacheConfigAbstract {
+	type: 'local-bus';
+
+	/**
+	 * Configuration for the per-node in-memory store
+	 */
+	local: Omit<CacheConfigLocal, 'type'>;
+
+	/**
+	 * Bus that carries invalidations between nodes. Owned by the caller — the cache never destroys it,
+	 * so it can be the process-wide shared bus
+	 */
+	bus: Bus;
+
+	/**
+	 * Bus channel the invalidations travel on. Must be unique per cache sharing the same bus
+	 */
+	channel: string;
+}
+
+export type CacheConfig = CacheConfigLocal | CacheConfigRedis | CacheConfigMulti | CacheConfigLocalBus;

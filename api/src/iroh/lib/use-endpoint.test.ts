@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { irohConfigAvailable } from '../utils/iroh-config-available.js';
 import { createEndpoint } from './create-endpoint.js';
 import { parsePeers } from './peers.js';
-import { _cache, destroyEndpoint, initIroh, useEndpoint, usePeers } from './use-endpoint.js';
+import { _cache, destroyEndpoint, initIroh, irohReady, useEndpoint, usePeers } from './use-endpoint.js';
 
 vi.mock('@directus/env');
 vi.mock('../utils/iroh-config-available.js');
@@ -24,6 +24,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.clearAllMocks();
 	_cache.iroh = undefined;
+	_cache.pending = undefined;
 });
 
 test('Does nothing when iroh is not configured', async () => {
@@ -73,11 +74,11 @@ test('useEndpoint returns the bound endpoint', async () => {
 });
 
 test('useEndpoint throws when initIroh has not run', () => {
-	expect(() => useEndpoint()).toThrowError(/must be awaited during startup/);
+	expect(() => useEndpoint()).toThrowError(/has not been bound yet/);
 });
 
 test('usePeers throws when initIroh has not run', () => {
-	expect(() => usePeers()).toThrowError(/must be awaited during startup/);
+	expect(() => usePeers()).toThrowError(/has not been bound yet/);
 });
 
 test('destroyEndpoint closes the endpoint and clears the cache', async () => {
@@ -90,4 +91,31 @@ test('destroyEndpoint closes the endpoint and clears the cache', async () => {
 
 test('destroyEndpoint is safe when nothing was initialized', async () => {
 	await expect(destroyEndpoint()).resolves.toBeUndefined();
+});
+
+test('Concurrent callers share a single bind', async () => {
+	const [a, b] = await Promise.all([irohReady(), irohReady()]);
+
+	expect(a).toBe(b);
+	expect(createEndpoint).toHaveBeenCalledTimes(1);
+});
+
+test('A failed bind can be retried', async () => {
+	vi.mocked(createEndpoint).mockRejectedValueOnce(new Error('address in use'));
+
+	await expect(irohReady()).rejects.toThrowError('address in use');
+	await expect(irohReady()).resolves.toMatchObject({ endpoint: mockEndpoint });
+});
+
+test('destroyEndpoint waits for a bind in flight and closes what it produced', async () => {
+	const pending = irohReady();
+
+	await destroyEndpoint();
+
+	expect(mockEndpoint.close).toHaveBeenCalled();
+	expect(_cache.iroh).toBeUndefined();
+
+	// The late-landing bind must not put the closed endpoint back
+	await pending;
+	expect(_cache.iroh).toBeUndefined();
 });

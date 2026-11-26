@@ -6,12 +6,18 @@ anchor and superpeer for a decentralized data layer.
 
 > Companion docs: [P2P_TRUST_LAYER.md](./P2P_TRUST_LAYER.md) (how peers authorize writes offline) and
 > [AUTH_NATIVE.md](./AUTH_NATIVE.md) (native passkey / magic-link login, the on-ramp that mints device capabilities).
+> [P2P_COMMUNITY_NODES.md](./P2P_COMMUNITY_NODES.md) (2026-09-29) revises tier 2 below: the Tauri desktop app is an
+> org-run community node (a self-hosted superpeer), not a per-user client.
 
-> **Status — 2026-08-25.** Planning only; no implementation yet. Local dev environment verified working (SQLite, port
-> 8042 — see [Local dev & test setup](#local-dev--test-setup)). The shipped iroh Node bindings have been inspected and
-> **do not provide gossip or blobs** — see
-> [Verified against the shipped bindings](#verified-against-the-shipped-bindings). Phase 1 is therefore a direct QUIC
-> mesh, not a gossip swarm. This simplifies the design and removes three documented constraints.
+> **Status — 2026-09-29.** **Phase 1 is implemented and verified through rung 3.** `BusIroh` carries real Directus
+> traffic between nodes with no Redis, and schema and permission changes propagate correctly between them. See
+> [IROH_BUS_WIRING.md → Results](./IROH_BUS_WIRING.md#results) for what was built and how it was tested, and
+> [Production readiness](./IROH_BUS_WIRING.md#production-readiness) for what a multi-node deployment still has to
+> provide itself (a shared database, no response cache). Phases 2–5 and the P2P data layer are still design only.
+>
+> _History:_ on 2026-08-25 the shipped iroh Node bindings were inspected and found **not to provide gossip or blobs**
+> (see [Verified against the shipped bindings](#verified-against-the-shipped-bindings)), so Phase 1 became a direct QUIC
+> mesh rather than a gossip swarm. That simplified the design and removed three documented constraints.
 
 ## Why
 
@@ -116,6 +122,10 @@ Directus is down. They speak the **P2P data layer** (ALPN `directus/p2p/0`), nev
 cryptographically by capability certificate rather than by membership in any allowlist — see
 [P2P_TRUST_LAYER.md](./P2P_TRUST_LAYER.md). Tauri is the decided desktop target; mobile uses iroh's native bindings
 (official `android-*` binaries ship in `@number0/iroh`; a React Native wrapper exists but is third-party and unproven).
+
+> **Revised 2026-09-29.** The Tauri desktop app is now a **community node**, meaning an org-run background superpeer
+> that replicates shareable data and serves reads when Directus is down, rather than a per-user client. End users stay
+> on the web. See [P2P_COMMUNITY_NODES.md](./P2P_COMMUNITY_NODES.md).
 
 **3. The Directus admin SPA (browser) — online-only, by decision.** `app/` is a browser Vue SPA and browsers cannot load
 iroh (no wasm build). **It is not required to work offline.** It talks REST/WebSocket to a Directus server like any
@@ -459,11 +469,21 @@ The data layer only activates when configured:
   it. If this bites, split hot/cold channels onto separate streams on the same connection.
 - **No browser support** — `@number0/iroh` is NAPI-native with no wasm build. Any participant in the P2P layer must be a
   native app (Tauri desktop, mobile) or a Node process. The admin SPA is online-only by decision.
-- **Payload stripping is mandatory, not optional** — the `payload` field in `websocket.event` messages is the raw write
-  input. Since `getPayload()` re-fetches from the DB anyway, strip it before publishing. There is no reason to broadcast
-  write input to every node.
+- **Raw write input rides the bus** — the `payload` field in `websocket.event` messages is the raw write input.
+  _Corrected 2026-09-29:_ an earlier draft called stripping it mandatory, but it cannot be stripped. Receivers read it:
+  collaborative editing inspects it (`websocket/collab/collab.ts:104`, `:142`), and `relations.delete` carries its keys
+  in it. Redis carries the same bytes upstream. What protects it is the bus trust boundary, the `EndpointId` allowlist.
+  That is one more reason the bus must never admit a user-run device.
+- **No shared response cache** — iroh distributes _invalidations_, not a key-value store. Schema and permission caches
+  stay correct (see [IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md) step 6), but the optional response cache
+  (`CACHE_ENABLED`) is purged only on the node that handled a write. The API logs a warning at startup when this
+  combination is configured. See [Production readiness](./IROH_BUS_WIRING.md#production-readiness).
 
 ## Files to Modify
+
+> **Superseded (2026-09-29).** This was the original Phase 1 plan. The `isDistributedSetup()` rows were never built as
+> written; step 6 in [IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md) replaced them. See its
+> [Results](./IROH_BUS_WIRING.md#results) for the files that actually changed.
 
 | File                                                          | Change                                                                 |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -524,12 +544,12 @@ TELEMETRY="false"
 Each rung is independently verifiable; do not skip ahead. Rungs 2 and 3 are planned in detail in
 **[IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md)**.
 
-| Rung | Goal                                                                                             | Status    |
-| ---- | ------------------------------------------------------------------------------------------------ | --------- |
-| 0    | The fork boots unmodified; login and authed requests work                                        | ✅ done   |
-| 1    | `BusIroh` satisfies the `Bus` interface across two processes, outside Directus                   | ✅ done   |
-| 2    | Two Directus nodes, one shared SQLite file, no Redis; write on A → WebSocket push on B           | ← current |
-| 3    | Distributed permission-cache correctness — see [IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md) step 6 |           |
+| Rung | Goal                                                                                             | Status  |
+| ---- | ------------------------------------------------------------------------------------------------ | ------- |
+| 0    | The fork boots unmodified; login and authed requests work                                        | ✅ done |
+| 1    | `BusIroh` satisfies the `Bus` interface across two processes, outside Directus                   | ✅ done |
+| 2    | Two Directus nodes, one shared SQLite file, no Redis; write on A → WebSocket push on B           | ✅ done |
+| 3    | Distributed permission-cache correctness — see [IROH_BUS_WIRING.md](./IROH_BUS_WIRING.md) step 6 | ✅ done |
 
 Rung 1 is deliberately outside Directus: the `Bus` contract is three methods, so `BusIroh` can be proven or killed
 against the existing `packages/memory/src/bus/lib/*.test.ts` suite plus a two-process harness, with no server involved.
@@ -544,7 +564,8 @@ point of that rung is to prove bus event propagation, not replication.
   secure tunnel.
 - **Client-tier topology at scale** — the infra mesh is small and fully connected, but "all user devices peer with each
   other" is O(n²) and the bindings have no gossip to fall back on. Needs an answer before the client tier grows: a few
-  always-on superpeers, sync-with-k-random-peers, or a rendezvous scheme. Not blocking Phase 1.
+  always-on superpeers, sync-with-k-random-peers, or a rendezvous scheme. Not blocking Phase 1. _Proposed answer:
+  community nodes are the superpeers, arranged hub and spoke. See [P2P_COMMUNITY_NODES.md](./P2P_COMMUNITY_NODES.md)._
 - **Blob transfer without iroh-blobs** — see Phase 5; likely solved on the Tauri/Rust side rather than in Node.
 - **Tier-2 dataset format** — snapshot vs. delta encoding, CRDT choice (Automerge for document-shaped vs. signed
   append-only log for feed-shaped), and on-device storage format are open. See P2P_TRUST_LAYER.md → CRDT / apply-gate.
