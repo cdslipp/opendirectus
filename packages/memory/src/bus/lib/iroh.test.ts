@@ -392,3 +392,118 @@ test('Does not report connections that were closed deliberately', async () => {
 	await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1), { timeout: 5000 });
 	expect(onError.mock.calls[0]![0].message).toContain('error_code: 1');
 });
+
+test('Keeps a healthy dialed connection open past the reconnect backoff ceiling', async () => {
+	vi.useFakeTimers();
+
+	try {
+		const dialer = createFakeEndpoint();
+
+		// SELF_ID sorts before this peer, so this bus is the designated dialer
+		bus = new BusIroh({ endpoint: dialer.endpoint, peers: [addr(`${SELF_ID}zzz`)], namespace: 'test' });
+
+		// Flush microtasks so start() -> connect() -> register() completes
+		await vi.advanceTimersByTimeAsync(100);
+		expect(dialer.endpoint.connect).toHaveBeenCalledTimes(1);
+		expect(bus.connectedPeers()).toEqual([`${SELF_ID}zzz`]);
+
+		// Clear any close call from the fake endpoint's unrelated incoming connection
+		vi.mocked(dialer.connection.close).mockClear();
+
+		// Advance well past the 10s RECONNECT_MAX_DELAY — a healthy link must never be dropped
+		await vi.advanceTimersByTimeAsync(30_000);
+
+		expect(dialer.connection.close).not.toHaveBeenCalled();
+		expect(dialer.endpoint.connect).toHaveBeenCalledTimes(1);
+		expect(bus.connectedPeers()).toEqual([`${SELF_ID}zzz`]);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test('A stale read error from a replaced connection does not drop the new link', async () => {
+	let rejectFirstRead!: (err: Error) => void;
+	let acceptCount = 0;
+	let resolveSecondIncoming!: () => void;
+
+	const secondIncomingReady = new Promise<void>((resolve) => {
+		resolveSecondIncoming = resolve;
+	});
+
+	const firstConn = {
+		remoteId: () => ({ toString: () => PEER_ID }),
+		acceptBi: vi.fn(async () => ({
+			send: { writeAll: vi.fn(async () => {}) },
+			recv: {
+				readExact: vi
+					.fn()
+					.mockResolvedValueOnce(HANDSHAKE)
+					.mockImplementationOnce(
+						() =>
+							new Promise<number[]>((_, reject) => {
+								rejectFirstRead = reject;
+							}),
+					),
+			},
+		})),
+		closed: vi.fn(() => new Promise<string>(() => {})),
+		close: vi.fn(),
+	} as unknown as Connection;
+
+	const secondConn = {
+		remoteId: () => ({ toString: () => PEER_ID }),
+		acceptBi: vi.fn(async () => ({
+			send: { writeAll: vi.fn(async () => {}) },
+			recv: {
+				readExact: vi
+					.fn()
+					.mockResolvedValueOnce(HANDSHAKE)
+					.mockImplementation(() => new Promise<number[]>(() => {})),
+			},
+		})),
+		closed: vi.fn(() => new Promise<string>(() => {})),
+		close: vi.fn(),
+	} as unknown as Connection;
+
+	let releaseSecondAccept!: () => void;
+
+	const secondAcceptGate = new Promise<void>((resolve) => {
+		releaseSecondAccept = resolve;
+	});
+
+	const endpoint = {
+		id: () => ({ toString: () => SELF_ID }),
+		connect: vi.fn(),
+		acceptNext: vi.fn(async () => {
+			acceptCount += 1;
+
+			if (acceptCount === 1) {
+				return { accept: async () => ({ connect: async () => firstConn }) };
+			}
+
+			if (acceptCount === 2) {
+				await secondAcceptGate;
+				resolveSecondIncoming();
+				return { accept: async () => ({ connect: async () => secondConn }) };
+			}
+
+			return new Promise(() => {});
+		}),
+	} as unknown as Endpoint;
+
+	bus = new BusIroh({ endpoint, peers: [addr(PEER_ID)], namespace: 'test' });
+
+	await vi.waitFor(() => expect(bus.connectedPeers()).toEqual([PEER_ID]));
+
+	// Peer reconnects before the old readLoop has surfaced its error
+	releaseSecondAccept();
+	await secondIncomingReady;
+	await vi.waitFor(() => expect(firstConn.close).toHaveBeenCalled());
+
+	// Now the old readLoop rejects — it must NOT tear down secondConn
+	rejectFirstRead(new Error('stale stream reset'));
+	await new Promise((resolve) => setTimeout(resolve, 20));
+
+	expect(secondConn.close).not.toHaveBeenCalled();
+	expect(bus.connectedPeers()).toEqual([PEER_ID]);
+});

@@ -49,3 +49,24 @@ export function clearCache() {
 	const cache = useCache();
 	return cache.clear();
 }
+
+/**
+ * Clear only this node's local permission cache without broadcasting to peers.
+ *
+ * Used by the `schemaChanged` bus subscriber: the originating node already broadcast a cluster-wide
+ * clear, so each receiving node only needs to drop its own local entries after evicting the old
+ * schema — avoiding an N-node broadcast storm.
+ */
+export function clearLocalCache() {
+	const cache = useCache();
+
+	if ('clearLocal' in cache && typeof cache.clearLocal === 'function') {
+		return (cache as { clearLocal: () => Promise<void> }).clearLocal();
+	}
+
+	if ('local' in cache && cache.local && typeof (cache.local as { clear?: unknown }).clear === 'function') {
+		return (cache.local as { clear: () => Promise<void> }).clear();
+	}
+
+	return cache.clear();
+}

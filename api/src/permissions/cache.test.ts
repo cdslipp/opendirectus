@@ -58,3 +58,17 @@ test('Propagates invalidations over the shared bus when iroh is configured', asy
 		channel: 'permissions-cache',
 	});
 });
+
+test('clearLocalCache prefers clearLocal so bus subscribers do not re-broadcast', async () => {
+	const clearLocal = vi.fn(async () => {});
+	const clear = vi.fn(async () => {});
+
+	vi.mocked(defineCache).mockReturnValue(() => ({ clearLocal, clear }) as any);
+	vi.resetModules();
+
+	const { clearLocalCache } = await import('./cache.js');
+	await clearLocalCache();
+
+	expect(clearLocal).toHaveBeenCalledTimes(1);
+	expect(clear).not.toHaveBeenCalled();
+});

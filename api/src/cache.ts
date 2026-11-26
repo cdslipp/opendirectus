@@ -5,7 +5,10 @@ import Keyv, { type KeyvOptions } from 'keyv';
 import { useBus } from './bus/index.js';
 import { irohConfigAvailable } from './iroh/index.js';
 import { useLogger } from './logger/index.js';
-import { clearCache as clearPermissionCache } from './permissions/cache.js';
+import {
+	clearLocalCache as clearLocalPermissionCache,
+	clearCache as clearPermissionCache,
+} from './permissions/cache.js';
 import { redisConfigAvailable } from './redis/index.js';
 import { compress, decompress } from './utils/compress.js';
 import { freezeSchema, unfreezeSchema } from './utils/freeze-schema.js';
@@ -41,8 +44,14 @@ if ((redisConfigAvailable() || irohConfigAvailable()) && !messengerSubscribed) {
 	messengerSubscribed = true;
 
 	messenger.subscribe<CacheMessage>('schemaChanged', async (opts) => {
-		if (env['CACHE_STORE'] === 'memory' && env['CACHE_AUTO_PURGE'] && cache && opts?.['autoPurgeCache'] !== false) {
-			await cache.clear();
+		if (env['CACHE_STORE'] === 'memory') {
+			if (env['CACHE_AUTO_PURGE'] && cache && opts?.['autoPurgeCache'] !== false) {
+				await cache.clear();
+			}
+
+			// Under Redis `systemCache` is shared and already cleared by the publishing node; with an
+			// in-memory store each peer has its own copy that must be evicted here
+			await systemCache?.clear();
 		}
 
 		await localSchemaCache?.clear();
@@ -51,8 +60,8 @@ if ((redisConfigAvailable() || irohConfigAvailable()) && !messengerSubscribed) {
 		// Permissions are computed against the schema, so entries built from the old one are stale too.
 		// The publisher's own clear already propagates through the permission cache, but it can land
 		// before this message, leaving a window where a permission is recomputed on the old schema and
-		// cached. Clearing again after the schema is dropped closes it
-		await clearPermissionCache();
+		// cached. Clearing locally after the schema is dropped closes that window without re-broadcasting
+		await clearLocalPermissionCache();
 	});
 }
 

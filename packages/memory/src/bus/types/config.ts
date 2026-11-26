@@ -104,6 +104,16 @@ export interface BusConfigIroh extends BusConfigAbstract {
 	alpn?: string;
 
 	/**
+	 * Whether this bus should run its own `endpoint.acceptNext()` loop.
+	 *
+	 * Set to `false` when an external ALPN router owns `acceptNext()` on a shared endpoint and
+	 * forwards bus connections to {@link BusIroh.handleConnection}.
+	 *
+	 * @default true
+	 */
+	acceptIncoming?: boolean;
+
+	/**
 	 * Called for transport-level errors (failed dials, dropped connections, malformed frames).
 	 *
 	 * These are expected during normal operation — a peer restarting produces several — so they are

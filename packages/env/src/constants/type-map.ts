@@ -57,6 +57,11 @@ export const TYPE_MAP: Record<string, EnvType> = {
 	IROH_BIND_ADDR: 'string',
 	IROH_ALPN: 'string',
 	IROH_BUS_NAMESPACE: 'string',
+
+	P2P_ENABLED: 'boolean',
+	P2P_PUBLIC_COLLECTIONS: 'array',
+	P2P_SIGNING_KEY: 'string',
+	P2P_ALPN: 'string',
 	METRICS_HEALTH_CHECK_PREFIX: 'string',
 
 	METRICS_TOKENS: 'array',

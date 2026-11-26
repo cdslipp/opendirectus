@@ -103,6 +103,19 @@ describe('clear', () => {
 
 		expect(await peer.get('key')).toBe(1);
 	});
+
+	test('clearLocal empties only the local store without publishing on the bus', async () => {
+		const publish = vi.spyOn(bus, 'publish');
+
+		await cache.set('key', 1);
+		await peer.set('key', 2);
+
+		await cache.clearLocal();
+
+		expect(await cache.get('key')).toBeUndefined();
+		expect(await peer.get('key')).toBe(2);
+		expect(publish).not.toHaveBeenCalled();
+	});
 });
 
 describe('locks', () => {

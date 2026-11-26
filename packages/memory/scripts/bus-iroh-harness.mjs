@@ -241,7 +241,35 @@ if (process.env['HARNESS_ROLE']) {
 	});
 
 	assert.ok(stillFine, 'the mesh should be unaffected by the rejected connection');
-	console.log('✔ 6/6  unauthorized peer rejected; mesh unaffected');
+	console.log('✔ 6/7  unauthorized peer rejected; mesh unaffected');
+
+	// 7. Soak past the 10s reconnect ceiling to ensure healthy links stay up with zero drops
+	const soakCount = 6;
+	const soakIntervalMs = 2000;
+
+	for (let i = 1; i <= soakCount; i += 1) {
+		await new Promise((r) => setTimeout(r, soakIntervalMs));
+
+		const sender = i % 2 === 1 ? 'A' : 'B';
+		const receiver = sender === 'A' ? 'B' : 'A';
+
+		children.get(sender).send({ type: 'publish', channel: 'events', payload: { from: sender, soak: i } });
+
+		await expectMsg(
+			(m) => m.type === 'received' && m.role === receiver && m.payload?.soak === i,
+			`${receiver} to receive soak heartbeat ${i}`,
+		);
+	}
+
+	const transportErrors = inbox.filter((m) => m.type === 'transport-error');
+
+	assert.equal(
+		transportErrors.length,
+		0,
+		`expected zero transport errors during soak, got: ${JSON.stringify(transportErrors)}`,
+	);
+
+	console.log(`✔ 7/7  ${(soakCount * soakIntervalMs) / 1000}s soak passed with zero drops or transport errors`);
 
 	const childErrors = inbox.filter((m) => m.type === 'child-error');
 	if (childErrors.length > 0) throw new Error(`child errors: ${JSON.stringify(childErrors, null, 2)}`);

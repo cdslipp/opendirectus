@@ -43,6 +43,9 @@ interface PeerLink {
 	send: SendStream;
 	/** Promise chain that serializes writes — concurrent `publish` calls must not interleave frames */
 	queue: Promise<void>;
+	/** Resolves once this link is dropped (by read/write error, replacement, or `destroy()`) */
+	dropped: Promise<void>;
+	onDropped: () => void;
 }
 
 /**
@@ -65,6 +68,7 @@ export class BusIroh extends BusChannels {
 	private compression: boolean;
 	private compressionMinSize: number;
 	private alpn: number[];
+	private acceptIncoming: boolean;
 	private onError: (error: unknown) => void;
 
 	/** Allowlisted peers, keyed by their base32 endpoint id */
@@ -86,6 +90,7 @@ export class BusIroh extends BusChannels {
 		this.compression = config.compression ?? true;
 		this.compressionMinSize = config.compressionMinSize ?? 1000;
 		this.alpn = Array.from(stringToUint8Array(config.alpn ?? DEFAULT_ALPN));
+		this.acceptIncoming = config.acceptIncoming ?? true;
 		this.onError = config.onError ?? (() => {});
 
 		this.links = new Map();
@@ -124,7 +129,9 @@ export class BusIroh extends BusChannels {
 			if (id !== selfId) this.peers.set(id, addr);
 		}
 
-		void this.acceptLoop(endpoint);
+		if (this.acceptIncoming === true) {
+			void this.acceptLoop(endpoint);
+		}
 
 		for (const [id, addr] of this.peers) {
 			// Deterministic dialer: of any two peers, only the one with the lexicographically smaller
@@ -140,6 +147,8 @@ export class BusIroh extends BusChannels {
 		// Deliver to this node's own subscribers first, matching BusRedis (where the publisher's
 		// subscriber connection receives its own message) and BusLocal
 		this.emit(namespaced, message);
+
+		if (this.links.size === 0) return;
 
 		let binaryArray = serialize({ c: namespaced, p: message });
 
@@ -168,6 +177,7 @@ export class BusIroh extends BusChannels {
 		this.stopped = true;
 
 		for (const link of this.links.values()) {
+			link.onDropped();
 			closeWith(link.connection, CLOSE_OK, 'shutdown');
 		}
 
@@ -218,6 +228,23 @@ export class BusIroh extends BusChannels {
 			return;
 		}
 
+		await this.handleConnection(connection);
+	}
+
+	/**
+	 * Handle an already-established incoming QUIC connection routed to this bus's ALPN.
+	 *
+	 * Used both by the internal accept loop and by an external multi-ALPN router sharing one
+	 * `Endpoint` across multiple protocols (e.g. `directus/bus/0` and `directus/p2p/0`).
+	 */
+	async handleConnection(connection: Connection): Promise<void> {
+		await this.ready;
+
+		if (this.stopped === true) {
+			closeWith(connection, CLOSE_OK, 'shutdown');
+			return;
+		}
+
 		try {
 			const peerId = connection.remoteId().toString();
 
@@ -254,14 +281,17 @@ export class BusIroh extends BusChannels {
 				// Establishes the stream on the wire so the peer's acceptBi() resolves
 				await stream.send.writeAll(HANDSHAKE);
 
-				this.register(peerId, connection, stream);
+				const link = this.register(peerId, connection, stream);
+
+				if (link === undefined) return;
+
 				delay = RECONNECT_MIN_DELAY;
 
-				// Park until the peer goes away rather than polling for it. The timeout is a safety
-				// net: if `closed()` ever fails to settle we re-check rather than stall forever.
-				await Promise.race([connection.closed(), sleep(RECONNECT_MAX_DELAY)]);
+				// Park until the peer closes the connection, the read/write loop drops this link, or
+				// the bus shuts down
+				await Promise.race([connection.closed(), link.dropped]);
 
-				this.drop(peerId);
+				this.drop(peerId, link);
 			} catch (error) {
 				this.report(error);
 				delay = Math.min(delay * 2, RECONNECT_MAX_DELAY);
@@ -271,22 +301,32 @@ export class BusIroh extends BusChannels {
 		}
 	}
 
-	private register(peerId: string, connection: Connection, stream: BiStream): void {
+	private register(peerId: string, connection: Connection, stream: BiStream): PeerLink | undefined {
 		if (this.stopped === true) {
 			closeWith(connection, CLOSE_OK, 'shutdown');
-			return;
+			return undefined;
 		}
 
 		// A connection may already exist if the peer redialed before we noticed the old one drop
 		this.drop(peerId);
 
-		this.links.set(peerId, { connection, send: stream.send, queue: Promise.resolve() });
+		let onDropped!: () => void;
 
-		void this.readLoop(peerId, stream.recv);
+		const dropped = new Promise<void>((resolve) => {
+			onDropped = resolve;
+		});
+
+		const link: PeerLink = { connection, send: stream.send, queue: Promise.resolve(), dropped, onDropped };
+
+		this.links.set(peerId, link);
+
+		void this.readLoop(peerId, link, stream.recv);
+
+		return link;
 	}
 
 	/** Pull length-prefixed frames off a peer's stream until it errors or the bus shuts down */
-	private async readLoop(peerId: string, recv: RecvStream): Promise<void> {
+	private async readLoop(peerId: string, link: PeerLink, recv: RecvStream): Promise<void> {
 		try {
 			while (this.stopped === false) {
 				const header = Uint8Array.from(await recv.readExact(FRAME_HEADER_BYTES));
@@ -300,7 +340,7 @@ export class BusIroh extends BusChannels {
 			}
 		} catch (error) {
 			this.report(error);
-			this.drop(peerId);
+			this.drop(peerId, link);
 		}
 	}
 
@@ -324,19 +364,23 @@ export class BusIroh extends BusChannels {
 				await link.send.writeAll(frame);
 			} catch (error) {
 				this.report(error);
-				this.drop(peerId);
+				this.drop(peerId, link);
 			}
 		});
 
 		return link.queue;
 	}
 
-	private drop(peerId: string): void {
+	private drop(peerId: string, expected?: PeerLink): void {
 		const link = this.links.get(peerId);
 
 		if (link === undefined) return;
 
+		// Ignore stale read/write errors from a connection that has already been replaced
+		if (expected !== undefined && link !== expected) return;
+
 		this.links.delete(peerId);
+		link.onDropped();
 
 		closeWith(link.connection, CLOSE_OK, 'closed');
 	}

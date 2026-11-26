@@ -1,5 +1,5 @@
 import { useEnv } from '@directus/env';
-import { type Bus, createBus, DEFAULT_ALPN } from '@directus/memory';
+import { type Bus, type BusIroh, createBus, DEFAULT_ALPN } from '@directus/memory';
 import { irohConfigAvailable, irohReady } from '../../iroh/index.js';
 import { useLogger } from '../../logger/index.js';
 import { redisConfigAvailable, useRedis } from '../../redis/index.js';
@@ -33,15 +33,19 @@ export const useBus = () => {
 		// Handed over as promises: this runs at module scope during the import graph, and binding is
 		// async. The bus delivers locally straight away and joins the mesh once the bind lands
 		const iroh = irohReady();
+		const alpn = (env['IROH_ALPN'] as string) ?? DEFAULT_ALPN;
 
-		_cache.bus = createBus({
+		const bus = createBus({
 			type: 'iroh',
 			endpoint: iroh.then((state) => state.endpoint),
 			peers: iroh.then((state) => state.peers),
 			namespace: (env['IROH_BUS_NAMESPACE'] as string) ?? 'directus:bus',
 			// Resolved here rather than left to the bus default, because the endpoint was bound on this
 			// same value. The two must agree exactly or no connection is ever accepted
-			alpn: (env['IROH_ALPN'] as string) ?? DEFAULT_ALPN,
+			alpn,
+			// The shared IrohRouter owns `endpoint.acceptNext()` so other ALPNs (e.g. `directus/p2p/0`)
+			// can coexist on the same endpoint
+			acceptIncoming: false,
 			// Failed dials and dropped connections are routine — a peer restarting produces several —
 			// so they're logged rather than thrown. Without this they'd be swallowed entirely, leaving
 			// nothing to debug a mesh that won't form
@@ -51,6 +55,16 @@ export const useBus = () => {
 			// would recurse until the stack blew
 			onError: (error) => useLogger().warn(error, 'Iroh bus transport error'),
 		});
+
+		void iroh
+			.then((state) => {
+				state.router?.register(alpn, (connection) => (bus as BusIroh).handleConnection(connection));
+			})
+			.catch(() => {
+				// Bind failures are already reported through BusIroh's `onError`
+			});
+
+		_cache.bus = bus;
 	} else {
 		_cache.bus = createBus({ type: 'local' });
 	}

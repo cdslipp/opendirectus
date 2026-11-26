@@ -17,6 +17,7 @@ import getDatabase from './database/index.js';
 import emitter from './emitter.js';
 import { destroyEndpoint } from './iroh/index.js';
 import { useLogger } from './logger/index.js';
+import { startP2P, stopP2P } from './p2p/index.js';
 import { terminateAllBufferedCounters } from './telemetry/counter/use-buffered-counter.js';
 import { getAddress } from './utils/get-address.js';
 import { getConfigFromEnv } from './utils/get-config-from-env.js';
@@ -111,6 +112,8 @@ export async function createServer(): Promise<http.Server> {
 		startWebSocketHandlers();
 	}
 
+	await startP2P();
+
 	const terminusOptions: TerminusOptions = {
 		timeout:
 			(env['SERVER_SHUTDOWN_TIMEOUT'] as number) >= 0 && (env['SERVER_SHUTDOWN_TIMEOUT'] as number) < Infinity
@@ -147,6 +150,7 @@ export async function createServer(): Promise<http.Server> {
 		// together — shutdown costs the slower of them rather than their sum
 		await Promise.all([
 			(async () => {
+				await stopP2P();
 				await destroyBus();
 				await destroyEndpoint();
 			})(),

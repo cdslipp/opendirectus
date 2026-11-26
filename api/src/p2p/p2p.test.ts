@@ -1,0 +1,196 @@
+import { Endpoint, EndpointAddr, RelayMode, SecretKey } from '@number0/iroh';
+import knex, { type Knex } from 'knex';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { down, up } from '../database/migrations/20261126B-add-p2p-log.js';
+import { IrohRouter } from '../iroh/lib/router.js';
+import { readFrame, writeFrame } from './lib/framing.js';
+import { P2PLogStore } from './lib/log.js';
+import { P2PServer } from './lib/server.js';
+import { canonicalJson, signPayload, verifyPayload } from './lib/sign.js';
+import {
+	DEFAULT_P2P_ALPN,
+	type P2PCaughtUpMessage,
+	type P2PDeltaMessage,
+	type P2PErrorMessage,
+	type P2PManifestMessage,
+	type P2PSnapshotMessage,
+} from './types.js';
+
+describe('P2P signing & canonical JSON', () => {
+	test('canonicalJson sorts keys recursively regardless of insertion order', () => {
+		const a = canonicalJson({ z: 1, a: { d: 4, b: 2 }, list: [{ y: 1, x: 2 }] });
+		const b = canonicalJson({ a: { b: 2, d: 4 }, list: [{ x: 2, y: 1 }], z: 1 });
+
+		expect(a).toBe(b);
+		expect(a).toBe('{"a":{"b":2,"d":4},"list":[{"x":2,"y":1}],"z":1}');
+	});
+
+	test('Signs and verifies payloads, rejecting tampering and wrong issuers', async () => {
+		const rootKey = SecretKey.generate();
+		const otherKey = SecretKey.generate();
+		const payload = { type: 'delta', seq: 1, collection: 'articles', item: { id: '1', title: 'Hello' } };
+
+		const signed = { ...payload, auth: signPayload(rootKey, payload) };
+
+		expect(await verifyPayload(signed, rootKey.public().toString())).toBe(true);
+		expect(await verifyPayload(signed, otherKey.public().toString())).toBe(false);
+		expect(await verifyPayload({ ...signed, seq: 2 }, rootKey.public().toString())).toBe(false);
+	});
+});
+
+describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
+	let db: Knex;
+	let rootKey: SecretKey;
+	let log: P2PLogStore;
+	let serverEndpoint: Endpoint;
+	let clientEndpoint: Endpoint;
+	let router: IrohRouter;
+	let server: P2PServer;
+
+	beforeEach(async () => {
+		db = knex({
+			client: 'sqlite3',
+			connection: { filename: ':memory:' },
+			useNullAsDefault: true,
+		});
+
+		await up(db);
+
+		await db.schema.createTable('articles', (table) => {
+			table.string('id').primary();
+			table.string('title').notNullable();
+		});
+
+		await db('articles').insert([
+			{ id: '1', title: 'First post' },
+			{ id: '2', title: 'Second post' },
+		]);
+
+		rootKey = SecretKey.generate();
+		log = new P2PLogStore(db, rootKey);
+
+		server = new P2PServer({
+			collections: ['articles', 'directus_users'],
+			log,
+			secretKey: rootKey,
+			provider: {
+				async getPrimaryKey() {
+					return 'id';
+				},
+				async readAll(collection) {
+					return (await db(collection).select('*').orderBy('id', 'asc')) as Record<string, unknown>[];
+				},
+			},
+		});
+
+		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
+		serverEndpoint = await Endpoint.bind({ secretKey: rootKey.toBytes(), alpns: [alpnBytes] }, RelayMode.disabled());
+		clientEndpoint = await Endpoint.bind({}, RelayMode.disabled());
+
+		router = new IrohRouter(serverEndpoint);
+		router.register(DEFAULT_P2P_ALPN, (connection) => server.handleConnection(connection));
+	});
+
+	afterEach(async () => {
+		router.stop();
+		await server.destroy();
+		await clientEndpoint.close();
+		await serverEndpoint.close();
+		await down(db);
+		await db.destroy();
+	});
+
+	function serverAddr(): EndpointAddr {
+		const addrs = serverEndpoint
+			.boundSockets()
+			.filter((s) => s.startsWith('0.0.0.0:'))
+			.map((s) => `127.0.0.1:${s.split(':').pop()}`);
+
+		return new EndpointAddr(serverEndpoint.id(), null, addrs);
+	}
+
+	test('Streams verified manifest, initial snapshot, live deltas, and cursor catch-up', async () => {
+		const rootIssuer = rootKey.public().toString();
+		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
+
+		// 1. Connect as a community node and complete hello -> manifest
+		const conn1 = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream1 = await conn1.openBi();
+
+		await writeFrame(stream1.send, { type: 'hello', version: 1 });
+		const manifest = await readFrame<P2PManifestMessage>(stream1.recv);
+
+		expect(manifest.type).toBe('manifest');
+		expect(manifest.collections).toEqual([{ name: 'articles', primary_key: 'id', latest_seq: 0 }]);
+		expect(await verifyPayload(manifest as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+
+		// 2. System tables are never exposed even if listed in config
+		await writeFrame(stream1.send, { type: 'sync', collection: 'directus_users', since_seq: 0 });
+		const errMsg = await readFrame<P2PErrorMessage>(stream1.recv);
+		expect(errMsg).toMatchObject({ type: 'error', code: 'UNKNOWN_COLLECTION' });
+
+		// 3. Initial snapshot sync (since_seq = 0)
+		await writeFrame(stream1.send, { type: 'sync', collection: 'articles', since_seq: 0 });
+		const snapshot = await readFrame<P2PSnapshotMessage>(stream1.recv);
+		const caughtUp1 = await readFrame<P2PCaughtUpMessage>(stream1.recv);
+
+		expect(snapshot.type).toBe('snapshot');
+
+		expect(snapshot.items).toEqual([
+			{ id: '1', title: 'First post' },
+			{ id: '2', title: 'Second post' },
+		]);
+
+		expect(await verifyPayload(snapshot as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(caughtUp1).toEqual({ type: 'caught_up', collection: 'articles', seq: 0 });
+
+		// 4. Live delta push while connected
+		const liveDelta = await log.append({
+			collection: 'articles',
+			action: 'create',
+			key: '3',
+			item: { id: '3', title: 'Live post' },
+		});
+
+		await server.broadcast(liveDelta);
+
+		const receivedLive = await readFrame<P2PDeltaMessage>(stream1.recv);
+		expect(receivedLive).toEqual(liveDelta);
+		expect(await verifyPayload(receivedLive as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+
+		conn1.close(0n, []);
+
+		// 5. While offline, two more writes occur (update + delete)
+		const missed1 = await log.append({
+			collection: 'articles',
+			action: 'update',
+			key: '3',
+			item: { id: '3', title: 'Edited while offline' },
+		});
+
+		const missed2 = await log.append({
+			collection: 'articles',
+			action: 'delete',
+			key: '1',
+			item: null,
+		});
+
+		// 6. Reconnect with cursor since_seq = liveDelta.seq and catch up cleanly
+		const conn2 = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream2 = await conn2.openBi();
+
+		await writeFrame(stream2.send, { type: 'sync', collection: 'articles', since_seq: liveDelta.seq });
+
+		const replay1 = await readFrame<P2PDeltaMessage>(stream2.recv);
+		const replay2 = await readFrame<P2PDeltaMessage>(stream2.recv);
+		const caughtUp2 = await readFrame<P2PCaughtUpMessage>(stream2.recv);
+
+		expect(replay1).toEqual(missed1);
+		expect(replay2).toEqual(missed2);
+		expect(await verifyPayload(replay1 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(await verifyPayload(replay2 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(caughtUp2).toEqual({ type: 'caught_up', collection: 'articles', seq: missed2.seq });
+
+		conn2.close(0n, []);
+	});
+});

@@ -1,11 +1,13 @@
 import { useEnv } from '@directus/env';
 import type { Endpoint, EndpointAddr } from '@number0/iroh';
 import { irohConfigAvailable } from '../utils/iroh-config-available.js';
+import { IrohRouter } from './router.js';
 
 /** Everything `irohReady` sets up. Present or absent as a unit — never half-built */
 export interface IrohState {
 	endpoint: Endpoint;
 	peers: EndpointAddr[];
+	router: IrohRouter;
 }
 
 /**
@@ -82,7 +84,10 @@ const bind = async (): Promise<IrohState> => {
 	// at the first publish
 	const peers = parsePeers((env['IROH_PEERS'] as unknown[] | undefined) ?? []);
 
-	return { endpoint: await createEndpoint(), peers };
+	const endpoint = await createEndpoint();
+	const router = new IrohRouter(endpoint);
+
+	return { endpoint, peers, router };
 };
 
 const useIroh = (): IrohState => {
@@ -108,6 +113,12 @@ export const useEndpoint = (): Endpoint => useIroh().endpoint;
 export const usePeers = (): EndpointAddr[] => useIroh().peers;
 
 /**
+ * Multi-ALPN router sharing the global iroh endpoint across protocols (`directus/bus/0`,
+ * `directus/p2p/0`, etc.).
+ */
+export const useRouter = (): IrohRouter => useIroh().router;
+
+/**
  * Close the shared endpoint.
  *
  * @NOTE the bus deliberately does not own the endpoint — it may be shared with other protocols on
@@ -125,5 +136,6 @@ export const destroyEndpoint = async (): Promise<void> => {
 	// nothing open
 	const iroh = await pending.catch(() => undefined);
 
+	iroh?.router?.stop();
 	await iroh?.endpoint.close();
 };

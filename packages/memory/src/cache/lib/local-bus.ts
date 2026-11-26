@@ -57,6 +57,11 @@ export class CacheLocalBus implements Cache {
 		await this.clearOthers();
 	}
 
+	/** Clear only this process's local store without broadcasting an invalidation over the bus. */
+	async clearLocal(): Promise<void> {
+		await this.local.clear();
+	}
+
 	/**
 	 * @NOTE locks are process-local. There is no shared store to hold a cluster-wide lock in
 	 */
