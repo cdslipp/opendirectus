@@ -49,6 +49,24 @@ describe('buildProjection', () => {
 		]);
 	});
 
+	test('drops references to collections that are not exported', async () => {
+		const withRelation = snapshot([...fields, field('articles', 'author', ['admin'])]);
+
+		withRelation.relations = [
+			{ collection: 'articles', field: 'author', related_collection: 'authors' },
+		] as unknown as Snapshot['relations'];
+
+		const author = (result: Awaited<ReturnType<typeof buildProjection>>) =>
+			result.schema.collections[0]!.fields.find((f) => f.field === 'author')!.references;
+
+		const both = await buildProjection(withRelation, 'admin', ['articles', 'authors']);
+		expect(author(both)).toEqual({ collection: 'authors', field: 'id' });
+
+		const articlesOnly = await buildProjection(withRelation, 'admin', ['articles']);
+		expect(author(articlesOnly)).toBeNull();
+		expect(articlesOnly.hash).toBe(await hashSchema(articlesOnly.schema));
+	});
+
 	test('is deterministic under field reordering', async () => {
 		const a = await buildProjection(snapshot(fields), 'admin', ['articles', 'authors']);
 		const b = await buildProjection(snapshot([...fields].reverse()), 'admin', ['authors', 'articles']);

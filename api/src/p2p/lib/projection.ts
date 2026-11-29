@@ -29,7 +29,17 @@ export async function buildProjection(
 ): Promise<P2PProjection> {
 	const projected = projectSchema(snapshot, target);
 	const isPublic = new Set(publicCollections);
-	const collections = projected.schema.collections.filter((collection) => isPublic.has(collection.collection));
+	const exported = projected.schema.collections.filter((collection) => isPublic.has(collection.collection));
+	const names = new Set(exported.map((collection) => collection.collection));
+
+	// Like projectSchema for collections outside the target: never reference a table the node won't receive
+	const collections = exported.map((collection) => ({
+		...collection,
+		fields: collection.fields.map((field) =>
+			field.references && !names.has(field.references.collection) ? { ...field, references: null } : field,
+		),
+	}));
+
 	const schema: LocalSchema = { ...projected.schema, collections };
 	const issues = [...projected.issues];
 
