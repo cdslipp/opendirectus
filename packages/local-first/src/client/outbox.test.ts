@@ -171,6 +171,64 @@ describe('write', () => {
 	});
 });
 
+describe('while a pull is inside a transaction', () => {
+	/** The test database, stopped after the first row stored in `notes` until `release` is called. */
+	function pausingDriver() {
+		let release!: () => void;
+		let reached!: () => void;
+		const released = new Promise<void>((resolve) => (release = resolve));
+		const paused = new Promise<void>((resolve) => (reached = resolve));
+		let pause = true;
+
+		const driver: SqlDriver = {
+			all: db.all,
+			async exec(sql, params) {
+				await db.exec(sql, params);
+
+				if (pause && sql.startsWith('INSERT INTO "notes"')) {
+					pause = false;
+					reached();
+					await released;
+				}
+			},
+		};
+
+		return { driver, paused, release };
+	}
+
+	test('write, failed and discard wait for it, and both changes are stored', async () => {
+		const { driver, paused, release } = pausingDriver();
+		const paged = sync({ db: driver });
+		server.write('notes', { id: 'b', title: 'Theirs', done: true });
+
+		const pull = paged.pull();
+		await paused;
+
+		const done: string[] = [];
+
+		const calls = [
+			pull.then(() => done.push('pull')),
+			paged.write('notes', 'update', 'a', { title: 'Mine' }).then(() => done.push('write')),
+			paged.failed().then(() => done.push('failed')),
+			paged.discard(1).then(() => done.push('discard')),
+		];
+
+		const settled = Promise.all(calls);
+
+		// A macrotask later, anything that did not wait would have finished.
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(done).toEqual([]);
+
+		release();
+		await settled;
+
+		// The pull goes on to its next request while the others run.
+		expect(done.filter((name) => name !== 'pull')).toEqual(['write', 'failed', 'discard']);
+		expect(await notes()).toMatchObject([{ title: 'Mine' }, { title: 'Theirs' }]);
+		expect(await outbox()).toMatchObject([{ item_key: 'a', status: 'pending' }]);
+	});
+});
+
 describe('push', () => {
 	test('sends a create with its key, then removes the entry', async () => {
 		await client.write('notes', 'create', 'c', { title: 'Third', done: false });
