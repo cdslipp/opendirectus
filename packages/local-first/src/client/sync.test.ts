@@ -124,14 +124,14 @@ describe('initial sync', () => {
 			schema_hash: await hashSchema(local),
 		});
 
-		const page = '/items/articles?fields=*&sort=id&limit=2';
+		const page = '/local-first/app/rows/articles?limit=2';
 
 		expect(server.requests).toEqual([
 			'/local-first/app/changes',
 			page,
-			`${page}&filter%5Bid%5D%5B_gt%5D=2`,
-			`${page}&filter%5Bid%5D%5B_gt%5D=4`,
-			'/items/authors?fields=*&sort=id&limit=2',
+			`${page}&after=2`,
+			`${page}&after=4`,
+			'/local-first/app/rows/authors?limit=2',
 			'/local-first/app/changes?since=6&limit=2',
 		]);
 	});
@@ -152,7 +152,7 @@ describe('initial sync', () => {
 	test('delivers a write made during paging with the following changes pull', async () => {
 		server.onRequest = (path) => {
 			// The first page, with rows 1 and 2, has been read when the second one is asked for.
-			if (path.includes('_gt%5D=2')) {
+			if (path.includes('after=2')) {
 				server.write('articles', { id: 1, title: 'Edited while paging' });
 				server.remove('articles', 2);
 				server.onRequest = undefined;
@@ -178,7 +178,7 @@ describe('initial sync', () => {
 
 	test('stores no cursor for a collection that failed, and starts it again', async () => {
 		server.onRequest = (path) => {
-			if (path.includes('_gt%5D=2')) throw new Error('offline');
+			if (path.includes('after=2')) throw new Error('offline');
 		};
 
 		await expect(sync().pull()).rejects.toThrow('offline');
@@ -190,12 +190,53 @@ describe('initial sync', () => {
 		expect(await rows('articles')).toHaveLength(5);
 	});
 
+	test('pages a uuid-keyed collection, past a page of hidden rows and a delete', async () => {
+		const id = field('id', { type: 'uuid', nullable: false, primary: true });
+		const notes = { ...collection('notes'), fields: [id, field('title')] };
+		const next: LocalSchema = schema(notes);
+		await migrate(db, next, await hashSchema(next));
+		server.schemaHash = await hashSchema(next);
+
+		const keys = ['0a', '1b', '2c', '3d', '9e', 'a0', 'f1'].map(
+			(prefix) => `${prefix}000000-0000-4000-8000-000000000000`,
+		);
+
+		// Written out of key order
+		for (const index of [4, 0, 6, 2, 1, 5, 3]) server.write('notes', { id: keys[index]!, title: `Note ${index}` });
+
+		// The whole second page is hidden
+		server.hide('notes', keys[2]!);
+		server.hide('notes', keys[3]!);
+
+		// A row already served is deleted: no unchanged row may be skipped because of it
+		server.onRequest = (path) => {
+			if (path.includes(`after=${keys[1]}`)) {
+				server.remove('notes', keys[0]!);
+				server.onRequest = undefined;
+			}
+		};
+
+		const report = await sync({ schema: next }).pull();
+
+		expect(report).toMatchObject({ initial: ['notes'], deletes: 1 });
+
+		expect((await rows('notes')).map((row) => row['title'])).toEqual(['Note 1', 'Note 4', 'Note 5', 'Note 6']);
+
+		const page = '/local-first/app/rows/notes?limit=2';
+
+		expect(server.requests.filter((path) => path.includes('/rows/'))).toEqual([
+			page,
+			`${page}&after=${keys[1]}`,
+			`${page}&after=${keys[3]}`,
+			`${page}&after=${keys[5]}`,
+		]);
+	});
+
 	test('reads a singleton, with or without its row', async () => {
 		const settings = { ...collection('settings', [field('name')]), singleton: true };
 		const next: LocalSchema = schema(settings);
 		await migrate(db, next, await hashSchema(next));
 		server.schemaHash = await hashSchema(next);
-		server.singletons.add('settings');
 
 		await sync({ schema: next }).pull();
 		expect(await rows('settings')).toEqual([]);
@@ -345,7 +386,7 @@ describe('requests', () => {
 		await sync({ url: 'https://cms.test/directus/', target: 'admin' }).pull();
 
 		expect(server.requests[0]).toBe('/directus/local-first/admin/changes');
-		expect(server.requests[1]).toMatch(/^\/directus\/items\/articles\?/);
+		expect(server.requests[1]).toMatch(/^\/directus\/local-first\/admin\/rows\/articles\?/);
 	});
 
 	test('throw an error with the status on an HTTP error', async () => {

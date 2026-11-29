@@ -5,7 +5,6 @@ export type FakeServer = {
 	permissionsHash: string;
 	/** Any other value than 200 fails every request */
 	status: number;
-	singletons: Set<string>;
 	/** Path and query of every request, as sent */
 	requests: string[];
 	/** The `Authorization` header of every request */
@@ -26,8 +25,8 @@ export type FakeServer = {
 };
 
 /**
- * An in-memory Directus that serves `/items/:collection[/:key]` and `/local-first/:target/changes`
- * in the shapes of LOCAL_FIRST_SYNC.md. Every primary key is `id`.
+ * An in-memory Directus that serves `/items/:collection[/:key]` and `/local-first/:target`'s
+ * `changes` and `rows/:collection` in the shapes of LOCAL_FIRST_SYNC.md. Every primary key is `id`.
  */
 export function createFakeServer(schemaHash: string): FakeServer {
 	const items = new Map<string, Map<string, Item>>();
@@ -73,16 +72,19 @@ export function createFakeServer(schemaHash: string): FakeServer {
 		return Response.json({ data: item });
 	}
 
-	function listItems(collection: string, query: URLSearchParams): Item | Item[] | { id: null } {
-		const after = query.get('filter[id][_gt]');
+	/** Like the server, the cursor follows every key scanned, readable or not. */
+	function listRows(collection: string, query: URLSearchParams) {
+		const after = query.get('after');
 
-		const rows = [...table(collection).keys()]
-			.map((key) => read(collection, key))
-			.filter((item): item is Item => item !== null && (after === null || compareIds(item.id, after) > 0))
-			.sort((a, b) => compareIds(a.id, b.id))
+		const scanned = [...table(collection).values()]
+			.map((item) => item.id)
+			.filter((id) => after === null || compareIds(id, after) > 0)
+			.sort(compareIds)
 			.slice(0, Number(query.get('limit')));
 
-		return server.singletons.has(collection) ? (rows[0] ?? { id: null }) : rows;
+		const items = scanned.map((id) => read(collection, String(id))).filter((item) => item !== null);
+
+		return { items, next: scanned.at(-1) ?? null, more: scanned.length === Number(query.get('limit')) };
 	}
 
 	/** One entry per key, at its latest `seq`, with the current state of the item. */
@@ -111,7 +113,6 @@ export function createFakeServer(schemaHash: string): FakeServer {
 		schemaHash,
 		permissionsHash: 'permissions-1',
 		status: 200,
-		singletons: new Set<string>(),
 		requests: [],
 		authorization: [],
 		writes: [],
@@ -153,6 +154,10 @@ export function createFakeServer(schemaHash: string): FakeServer {
 
 			if (rejected !== undefined) return failure(rejected);
 
+			const rows = /\/local-first\/[^/]+\/rows\/([^/]+)$/.exec(url.pathname);
+
+			if (rows) return Response.json({ data: listRows(decodeURIComponent(rows[1]!), url.searchParams) });
+
 			const match = /\/items\/([^/]+)(?:\/([^/]+))?$/.exec(url.pathname);
 
 			if (!match) return Response.json({ data: listChanges(url.searchParams) });
@@ -161,7 +166,8 @@ export function createFakeServer(schemaHash: string): FakeServer {
 			const key = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
 
 			if (method !== 'GET') return mutate(method, collection, key, body as Item);
-			if (key === undefined) return Response.json({ data: listItems(collection, url.searchParams) });
+			// The client lists rows through the rows endpoint only.
+			if (key === undefined) return failure(404);
 
 			const item = read(collection, key);
 
@@ -176,7 +182,9 @@ function failure(status: number): Response {
 	return Response.json({ errors: [{ message: `Rejected with status ${status}` }] }, { status });
 }
 
-/** Numbers by value, anything else as text. */
+/** Numbers by value, anything else by code unit. `b` may be a number sent as text. */
 function compareIds(a: number | string, b: number | string): number {
-	return String(a).localeCompare(String(b), 'en', { numeric: true });
+	if (typeof a === 'number') return a - Number(b);
+
+	return Number(a > String(b)) - Number(a < String(b));
 }
