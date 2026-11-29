@@ -1,0 +1,3 @@
+# Gitignored files copied into every new task worktree by scripts/worktree.sh.
+# Plain paths and shell globs, one per line. See agents/herdr.md.
+api/.env

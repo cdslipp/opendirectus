@@ -15,6 +15,19 @@ Directus is a real-time API and App dashboard for managing SQL database content.
 - **`/sdk`** - TypeScript SDK for Directus API clients
 - **`/packages/*`** - 35+ shared packages (types, utils, storage drivers, extensions, etc.)
 
+## This fork: worktrees and herdr
+
+This checkout is a fork (`origin` = cdslipp/opendirectus; `upstream` = directus/directus, never pushed to). Work on the
+integration branch `camVersion` happens in task worktrees, one branch each, and is merged locally. There are no PRs for
+now, so the Changesets and Pull Requests sections below don't apply yet. To work in parallel with other agents, read
+[agents/herdr.md](agents/herdr.md). Short version:
+
+```bash
+scripts/worktree.sh new fix/<name>          # task worktree in ../opendirectus-worktrees/fix-<name>
+scripts/herdr-task.sh fix/<name> --kind opencode -- "<task>"   # same, plus a worker agent in herdr
+scripts/worktree.sh merge fix/<name>        # coordinator: merge into camVersion
+```
+
 ## Requirements
 
 - Node.js 24
