@@ -3,7 +3,7 @@
  * Tauri's SQL plugin and `node:sqlite` can each be wrapped in it.
  *
  * Every call must run on the same connection, so that `BEGIN` ... `COMMIT` covers the
- * statements in between, and that connection must have `foreign_keys` off.
+ * statements in between. `migrate` turns `foreign_keys` off on it, so call `migrate` first.
  */
 export interface SqlDriver {
 	/** Run one statement and discard any rows. `params` fill the `?` placeholders in order. */

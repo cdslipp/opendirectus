@@ -18,6 +18,10 @@ export type MigrationReport = {
  * See LOCAL_FIRST_SCHEMA.md, "Client: applying a schema".
  */
 export async function migrate(db: SqlDriver, schema: LocalSchema, hash: string): Promise<MigrationReport> {
+	// Rows arrive in any order and permissions may hide a parent, so foreign keys are only
+	// declared, never enforced. Some drivers (node:sqlite) enforce them by default, and the
+	// pragma is ignored inside a transaction, so set it here, before anything else runs.
+	await db.exec('PRAGMA foreign_keys = OFF');
 	await db.exec('CREATE TABLE IF NOT EXISTS "_meta" (key TEXT PRIMARY KEY, value TEXT)');
 
 	if ((await readMeta(db, 'schema_hash')) === hash) return { changed: false, steps: [], resync: [] };
