@@ -96,3 +96,13 @@ for (const entry of await sync.failed()) {
 Collections created offline need a uuid primary key: a create is rejected when the key is an `integer` or `bigInteger`.
 `push` stops at a network error, 401, 408, 429 or 5xx and retries on the next call. Any other 4xx marks the write as
 failed and restores the row from the server.
+
+## End-to-end test
+
+`pnpm --filter @directus/local-first run e2e` runs the whole round trip against a throwaway API: it bootstraps a sqlite
+Directus on a local port (`E2E_PORT`, default 8077; set it when the default is busy), seeds collections, data and a
+limited reader user through the REST API, generates the schema with the built CLI, and drives a local `node:sqlite`
+database through pull, write and push. The env file, database and generated schema live in a temp directory that is
+always removed; the API is always stopped. It needs the api and this package built first (`pnpm install`, then
+`pnpm --filter @directus/api build && pnpm --filter @directus/local-first build`, or a full `pnpm build`), and nothing
+else.
