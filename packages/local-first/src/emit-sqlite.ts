@@ -46,13 +46,15 @@ export function sqliteType(field: LocalField): string {
 	return type;
 }
 
-function emitCreateTable(collection: LocalCollection): string {
+/** `CREATE TABLE IF NOT EXISTS` for one collection. */
+export function emitCreateTable(collection: LocalCollection): string {
 	const columns = collection.fields.map((field) => `\t${emitColumn(field)}`);
 
 	return `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(collection.collection)} (\n${columns.join(',\n')}\n);`;
 }
 
-function emitColumn(field: LocalField): string {
+/** One column definition, as used in `CREATE TABLE` and `ALTER TABLE ... ADD COLUMN`. */
+export function emitColumn(field: LocalField): string {
 	const parts = [quoteIdentifier(field.field), sqliteType(field)];
 
 	if (field.primary) {
@@ -74,7 +76,7 @@ function emitColumn(field: LocalField): string {
 	return parts.join(' ');
 }
 
-function quoteIdentifier(name: string): string {
+export function quoteIdentifier(name: string): string {
 	return `"${name.replaceAll('"', '""')}"`;
 }
 
