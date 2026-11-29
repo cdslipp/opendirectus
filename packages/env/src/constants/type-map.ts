@@ -62,6 +62,7 @@ export const TYPE_MAP: Record<string, EnvType> = {
 	P2P_PUBLIC_COLLECTIONS: 'array',
 	P2P_SIGNING_KEY: 'string',
 	P2P_ALPN: 'string',
+	P2P_SYNC_TARGET: 'string',
 	METRICS_HEALTH_CHECK_PREFIX: 'string',
 
 	METRICS_TOKENS: 'array',

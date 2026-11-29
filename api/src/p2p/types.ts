@@ -1,3 +1,5 @@
+import type { LocalSchema } from '@directus/local-first';
+
 export const DEFAULT_P2P_ALPN = 'directus/p2p/0';
 export const P2P_PROTOCOL_VERSION = 1;
 
@@ -32,6 +34,10 @@ export interface P2PManifestMessage {
 	type: 'manifest';
 	version: number;
 	generated_at: string;
+	/** The p2p target's local schema, restricted to the exported collections. */
+	schema: LocalSchema;
+	/** `hashSchema(schema)`: hex SHA-256 of its canonical JSON. */
+	schema_hash: string;
 	collections: P2PCollectionMeta[];
 	auth: P2PAuth;
 }

@@ -1,3 +1,4 @@
+import type { LocalSchema } from '@directus/local-first';
 import type { Connection, SecretKey, SendStream } from '@number0/iroh';
 import {
 	P2P_PROTOCOL_VERSION,
@@ -11,10 +12,19 @@ import { readFrame, writeFrame } from './framing.js';
 import type { P2PLogStore } from './log.js';
 import { signPayload } from './sign.js';
 
+export interface P2PExport {
+	/** The p2p target's local schema, restricted to the exported collections. */
+	schema: LocalSchema;
+	/** `hashSchema(schema)` */
+	hash: string;
+	/** Exported collections: `P2P_PUBLIC_COLLECTIONS ∩ collections in the target`. */
+	collections: string[];
+}
+
 export interface P2PCollectionProvider {
-	/** Primary key column name for the collection (default `'id'`). */
-	getPrimaryKey(collection: string): Promise<string>;
-	/** Return all current public rows in the collection for an initial snapshot. */
+	/** The current projection. Called on every `hello` and `sync`, so it follows schema changes. */
+	getExport(): Promise<P2PExport>;
+	/** Return all current rows in the collection, projected fields only, for an initial snapshot. */
 	readAll(collection: string): Promise<Record<string, unknown>[]>;
 }
 
@@ -35,11 +45,10 @@ const CLOSE_OK = 0n;
 /**
  * Serves the `directus/p2p/0` replication protocol to community nodes over iroh QUIC.
  *
- * Only collections explicitly listed in `collections` (never `directus_*` system tables) are
- * exposed. Every manifest, snapshot, and delta is signed by `secretKey`.
+ * Only the collections the provider exports (never `directus_*` system tables) are exposed.
+ * Every manifest, snapshot, and delta is signed by `secretKey`.
  */
 export class P2PServer {
-	private collections: Set<string>;
 	private log: P2PLogStore;
 	private provider: P2PCollectionProvider;
 	private secretKey: SecretKey;
@@ -48,17 +57,11 @@ export class P2PServer {
 	private stopped = false;
 
 	constructor(options: {
-		collections: string[];
 		log: P2PLogStore;
 		provider: P2PCollectionProvider;
 		secretKey: SecretKey;
 		onError?: (error: unknown) => void;
 	}) {
-		// Never expose Directus system tables over P2P, even if misconfigured
-		this.collections = new Set(
-			options.collections.map((c) => c.trim()).filter((c) => c.length > 0 && c.startsWith('directus_') === false),
-		);
-
 		this.log = options.log;
 		this.provider = options.provider;
 		this.secretKey = options.secretKey;
@@ -145,21 +148,25 @@ export class P2PServer {
 		}
 
 		if (message.type === 'hello') {
+			const exported = await this.provider.getExport();
 			const collections: P2PCollectionMeta[] = [];
 
-			for (const name of this.collections) {
-				const [primary_key, latest_seq] = await Promise.all([
-					this.provider.getPrimaryKey(name),
-					this.log.latestSeq(name),
-				]);
+			for (const collection of exported.schema.collections) {
+				if (isExported(exported, collection.collection) === false) continue;
 
-				collections.push({ name, primary_key, latest_seq });
+				collections.push({
+					name: collection.collection,
+					primary_key: collection.primary,
+					latest_seq: await this.log.latestSeq(collection.collection),
+				});
 			}
 
 			const unsigned = {
 				type: 'manifest' as const,
 				version: P2P_PROTOCOL_VERSION,
 				generated_at: new Date().toISOString(),
+				schema: exported.schema,
+				schema_hash: exported.hash,
 				collections,
 			};
 
@@ -176,7 +183,7 @@ export class P2PServer {
 			const { collection } = message;
 			const sinceSeq = typeof message.since_seq === 'number' && message.since_seq > 0 ? message.since_seq : 0;
 
-			if (this.collections.has(collection) === false) {
+			if (isExported(await this.provider.getExport(), collection) === false) {
 				await this.send(session, {
 					type: 'error',
 					code: 'UNKNOWN_COLLECTION',
@@ -274,6 +281,11 @@ export class P2PServer {
 
 		return session.queue;
 	}
+}
+
+/** Never expose Directus system tables over P2P, even if misconfigured. */
+function isExported(exported: P2PExport, collection: string): boolean {
+	return exported.collections.includes(collection) && collection.startsWith('directus_') === false;
 }
 
 function isDeltaMessage(message: unknown): message is P2PDeltaMessage {

@@ -1086,6 +1086,9 @@ importers:
       '@directus/format-title':
         specifier: workspace:*
         version: link:../packages/format-title
+      '@directus/local-first':
+        specifier: workspace:*
+        version: link:../packages/local-first
       '@directus/memory':
         specifier: workspace:*
         version: link:../packages/memory
