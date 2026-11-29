@@ -129,8 +129,8 @@ describe('initial sync', () => {
 		expect(server.requests).toEqual([
 			'/local-first/app/changes',
 			page,
-			`${page}&after=2`,
-			`${page}&after=4`,
+			`${page}&after=cursor-1`,
+			`${page}&after=cursor-2`,
 			'/local-first/app/rows/authors?limit=2',
 			'/local-first/app/changes?since=6&limit=2',
 		]);
@@ -152,7 +152,7 @@ describe('initial sync', () => {
 	test('delivers a write made during paging with the following changes pull', async () => {
 		server.onRequest = (path) => {
 			// The first page, with rows 1 and 2, has been read when the second one is asked for.
-			if (path.includes('after=2')) {
+			if (path.includes('after=cursor-1')) {
 				server.write('articles', { id: 1, title: 'Edited while paging' });
 				server.remove('articles', 2);
 				server.onRequest = undefined;
@@ -178,7 +178,7 @@ describe('initial sync', () => {
 
 	test('stores no cursor for a collection that failed, and starts it again', async () => {
 		server.onRequest = (path) => {
-			if (path.includes('after=2')) throw new Error('offline');
+			if (path.includes('after=cursor-1')) throw new Error('offline');
 		};
 
 		await expect(sync().pull()).rejects.toThrow('offline');
@@ -210,7 +210,7 @@ describe('initial sync', () => {
 
 		// A row already served is deleted: no unchanged row may be skipped because of it
 		server.onRequest = (path) => {
-			if (path.includes(`after=${keys[1]}`)) {
+			if (path.includes('after=cursor-1')) {
 				server.remove('notes', keys[0]!);
 				server.onRequest = undefined;
 			}
@@ -226,9 +226,9 @@ describe('initial sync', () => {
 
 		expect(server.requests.filter((path) => path.includes('/rows/'))).toEqual([
 			page,
-			`${page}&after=${keys[1]}`,
-			`${page}&after=${keys[3]}`,
-			`${page}&after=${keys[5]}`,
+			`${page}&after=cursor-1`,
+			`${page}&after=cursor-2`,
+			`${page}&after=cursor-3`,
 		]);
 	});
 

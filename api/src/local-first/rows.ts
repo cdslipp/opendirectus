@@ -1,13 +1,14 @@
-import { InvalidQueryError } from '@directus/errors';
-import type { PrimaryKey, SchemaOverview } from '@directus/types';
+import { ErrorCode, InvalidQueryError, isDirectusError } from '@directus/errors';
+import type { PrimaryKey } from '@directus/types';
 import getDatabase from '../database/index.js';
-import { validateKeys } from '../utils/validate-keys.js';
+import { validateAccess } from '../permissions/modules/validate-access/validate-access.js';
+import { decodeCursor, encodeCursor } from './cursor.js';
 import { assertTarget, parseLimit, projectItem, type ReadContext, readReadable, targetProjections } from './read.js';
 
 export interface RowsPage {
 	items: Record<string, unknown>[];
-	/** The last primary key scanned, to send as `after`; `null` when none was left */
-	next: PrimaryKey | null;
+	/** An opaque cursor at the last key scanned, to send as `after`; `null` when none was scanned */
+	next: string | null;
 	more: boolean;
 }
 
@@ -29,7 +30,10 @@ export async function readRows(
 		throw new InvalidQueryError({ reason: `Collection "${collection}" not found in target "${target}"` });
 	}
 
-	const after = parseAfter(query.after, collection, primary, context.schema);
+	const after = query.after === undefined ? undefined : decodeCursor(query.after, target, collection);
+
+	// Without any read access there is nothing to scan, not even to count
+	if (!(await canRead(collection, context))) return { items: [], next: null, more: false };
 
 	// Compared by the database, which works for every key type; `_gt` is refused on uuid fields
 	const select = getDatabase()(collection).select(primary).orderBy(primary).limit(limit);
@@ -39,26 +43,24 @@ export async function readRows(
 	const rows = keys.length > 0 ? await readReadable(collection, keys, context) : [];
 
 	// The cursor follows the scanned keys, so a page of hidden rows still moves forward
+	const last = keys.at(-1);
+
 	return {
 		items: rows.map((row) => projectItem(fields, row)),
-		next: keys.at(-1) ?? null,
+		next: last === undefined ? null : encodeCursor(last, target, collection),
 		more: keys.length === limit,
 	};
 }
 
-function parseAfter(value: unknown, collection: string, primary: string, schema: SchemaOverview): string | undefined {
-	if (value === undefined) return undefined;
+/** Whether any read permission applies to the collection, for some of its rows at least. */
+async function canRead(collection: string, { accountability, schema }: ReadContext): Promise<boolean> {
+	if (accountability === null) return true;
 
-	const invalid = new InvalidQueryError({ reason: `"after" must be a primary key of "${collection}"` });
-
-	if (typeof value !== 'string') throw invalid;
-
-	// A malformed uuid or integer would be a database error
 	try {
-		validateKeys(schema, collection, primary, value);
-	} catch {
-		throw invalid;
+		await validateAccess({ accountability, action: 'read', collection }, { schema, knex: getDatabase() });
+		return true;
+	} catch (error) {
+		if (isDirectusError(error, ErrorCode.Forbidden)) return false;
+		throw error;
 	}
-
-	return value;
 }

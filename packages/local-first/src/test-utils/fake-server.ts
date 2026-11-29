@@ -32,6 +32,8 @@ export function createFakeServer(schemaHash: string): FakeServer {
 	const items = new Map<string, Map<string, Item>>();
 	const log: { seq: number; collection: string; key: string }[] = [];
 	const hidden = new Set<string>();
+	/** What each rows cursor stands for. The client can't tell. */
+	const cursors = new Map<string, { collection: string; id: number | string }>();
 
 	function table(collection: string): Map<string, Item> {
 		const rows = items.get(collection) ?? new Map<string, Item>();
@@ -72,19 +74,29 @@ export function createFakeServer(schemaHash: string): FakeServer {
 		return Response.json({ data: item });
 	}
 
-	/** Like the server, the cursor follows every key scanned, readable or not. */
-	function listRows(collection: string, query: URLSearchParams) {
+	/** Like the server, the cursor follows every key scanned, readable or not, and is opaque. */
+	function listRows(collection: string, query: URLSearchParams): Response {
 		const after = query.get('after');
+		const from = after === null ? undefined : cursors.get(after);
+
+		if (after !== null && from?.collection !== collection) return failure(400);
 
 		const scanned = [...table(collection).values()]
 			.map((item) => item.id)
-			.filter((id) => after === null || compareIds(id, after) > 0)
+			.filter((id) => from === undefined || compareIds(id, from.id) > 0)
 			.sort(compareIds)
 			.slice(0, Number(query.get('limit')));
 
 		const items = scanned.map((id) => read(collection, String(id))).filter((item) => item !== null);
+		const last = scanned.at(-1);
+		let next: string | null = null;
 
-		return { items, next: scanned.at(-1) ?? null, more: scanned.length === Number(query.get('limit')) };
+		if (last !== undefined) {
+			next = `cursor-${cursors.size + 1}`;
+			cursors.set(next, { collection, id: last });
+		}
+
+		return Response.json({ data: { items, next, more: scanned.length === Number(query.get('limit')) } });
 	}
 
 	/** One entry per key, at its latest `seq`, with the current state of the item. */
@@ -156,7 +168,7 @@ export function createFakeServer(schemaHash: string): FakeServer {
 
 			const rows = /\/local-first\/[^/]+\/rows\/([^/]+)$/.exec(url.pathname);
 
-			if (rows) return Response.json({ data: listRows(decodeURIComponent(rows[1]!), url.searchParams) });
+			if (rows) return listRows(decodeURIComponent(rows[1]!), url.searchParams);
 
 			const match = /\/items\/([^/]+)(?:\/([^/]+))?$/.exec(url.pathname);
 
@@ -182,7 +194,7 @@ function failure(status: number): Response {
 	return Response.json({ errors: [{ message: `Rejected with status ${status}` }] }, { status });
 }
 
-/** Numbers by value, anything else by code unit. `b` may be a number sent as text. */
+/** Numbers by value, anything else by code unit. */
 function compareIds(a: number | string, b: number | string): number {
 	if (typeof a === 'number') return a - Number(b);
 

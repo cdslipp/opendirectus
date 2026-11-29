@@ -105,10 +105,8 @@ from the hash the client stored, the client resyncs every collection in the targ
 schema changes: the client regenerates nothing at runtime. It runs `migrate()` against the schema it was built with, and
 a mismatch means the app itself needs an update.
 
-**Existence leak, accepted:** a `delete` for a row the user never saw tells them that some key changed, and the `next`
-of the rows endpoint below can be the key of a row they can't read. With `limit=1` that lists every key of a synced
-collection, to anyone who can reach the API. Keys are usually UUIDs or sequence numbers and carry no data. If a
-collection's keys are sensitive (say, emails as primary keys), don't sync it.
+**Existence leak, accepted:** a `delete` for a row the user never saw tells them that some key changed. Keys are usually
+UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary keys), don't sync it.
 
 ## Initial sync: `GET /local-first/:target/rows/:collection`
 
@@ -120,33 +118,42 @@ The change feed starts at a cursor, so existing rows are read separately:
 3. Pull changes since S.
 
 ```
-GET /local-first/app/rows/articles?after=<primary key>&limit=500
+GET /local-first/app/rows/articles?after=<cursor>&limit=500
 ```
 
 ```jsonc
 {
 	"data": {
 		"items": [{ "id": "…", "title": "…" }], // the scanned rows the user may read
-		"next": "…", // the last primary key scanned, or null when none was left
+		"next": "q83v…", // opaque cursor, or null when nothing was scanned
 		"more": true, // true: call again with after=next
 	},
 }
 ```
 
-- `after` (optional): the `next` of the last page. A malformed key for a uuid or integer primary key is a 400.
+- `after` (optional): the `next` of the last page, unchanged. Anything that isn't a cursor the server issued for this
+  target and collection is an `INVALID_QUERY` error (400).
 - `limit` (optional): keys scanned per page, with the same default and cap as `changes`.
 - A collection that isn't in the target's projection is an `INVALID_QUERY` error (400), so this reads nothing that isn't
   synced.
 
 How the server builds a page:
 
-1. Select up to `limit` primary keys from the table, `WHERE pk > after ORDER BY pk`, directly with knex.
-2. Read those keys with `ItemsService(…).readMany(keys, { fields: ['*'] })` under the user's accountability. A
-   collection they may not read at all gives no rows.
-3. Keep the projected fields, with `null` for one the user can't read, as `changes` does.
+1. A user with no read permission on the collection gets `{ "items": [], "next": null, "more": false }`, and nothing is
+   scanned. Admins pass.
+2. Select up to `limit` primary keys from the table, `WHERE pk > <the key in after> ORDER BY pk`, directly with knex.
+3. Read those keys with `ItemsService(…).readMany(keys, { fields: ['*'] })` under the user's accountability. Rows they
+   may not read are left out.
+4. Keep the projected fields, with `null` for one the user can't read, as `changes` does.
 
 `next` and `more` describe the keys **scanned**, not the items returned: a page can hold fewer than `limit` items, even
 none, and paging still moves forward. A singleton needs nothing special: its table holds one row or none.
+
+**The cursor is opaque** because the last key scanned can belong to a row the user can't read. It's that key, encrypted
+and authenticated with AES-256-GCM under a key derived from the instance's `SECRET`, as base64url of IV, ciphertext and
+tag. The target and collection are authenticated with it, and the key is padded, so the cursor's length doesn't hint at
+it. Clients only send it back. Every instance behind a load balancer needs the same `SECRET`; after it changes, an old
+cursor is a 400, and the next pull starts that collection again.
 
 Why not `GET /items/:collection`:
 

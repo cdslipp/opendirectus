@@ -61,8 +61,8 @@ type ChangesPage = {
 /** `data` of `GET /local-first/:target/rows/:collection` */
 type RowsPage = {
 	items: Item[];
-	/** The last primary key the server scanned, served or not */
-	next: string | number | null;
+	/** An opaque cursor, to send back as `after` */
+	next: string | null;
 	more: boolean;
 };
 
@@ -143,7 +143,7 @@ export function createSync(options: SyncOptions): Sync {
 	}
 
 	/**
-	 * Read every row of a collection through the rows endpoint, keyset-paged on the primary key,
+	 * Read every row of a collection through the rows endpoint, following its cursor,
 	 * then remove the local rows that weren't served and store `head` as the cursor.
 	 */
 	async function initialSync(collection: LocalCollection, head: number): Promise<void> {
@@ -155,7 +155,7 @@ export function createSync(options: SyncOptions): Sync {
 		for (;;) {
 			const page: RowsPage = await get<RowsPage>(path, {
 				limit: String(pageSize),
-				...(after === null ? {} : { after: String(after) }),
+				...(after === null ? {} : { after }),
 			});
 
 			await transaction(db, async () => {

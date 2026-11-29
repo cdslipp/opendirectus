@@ -3,11 +3,17 @@ import type { Accountability, Item, SchemaOverview, Snapshot, SnapshotField } fr
 import knex, { type Knex } from 'knex';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import getDatabase from '../database/index.js';
+import { fetchPermissions } from '../permissions/lib/fetch-permissions.js';
+import { fetchPolicies } from '../permissions/lib/fetch-policies.js';
 import { ItemsService } from '../services/items.js';
+import { decodeCursor, encodeCursor } from './cursor.js';
 import { readRows, type RowsPage } from './rows.js';
 
 vi.mock('../database/index.js');
 vi.mock('../services/items.js');
+vi.mock('../permissions/lib/fetch-permissions.js');
+vi.mock('../permissions/lib/fetch-policies.js');
+vi.mock('../utils/get-secret.js', () => ({ getSecret: () => 'a-secret-of-at-least-thirty-two-bytes' }));
 
 const schema = {
 	collections: {
@@ -70,6 +76,8 @@ beforeEach(async () => {
 	for (const index of [3, 0, 4, 2, 1]) await db('articles').insert({ id: keys[index]!, title: `Article ${index}` });
 
 	vi.mocked(getDatabase).mockReturnValue(db);
+	vi.mocked(fetchPolicies).mockResolvedValue(['p1']);
+	vi.mocked(fetchPermissions).mockResolvedValue([{ collection: 'articles', action: 'read', fields: ['*'] } as any]);
 	hidden = new Set();
 
 	// What the user may read: hidden rows are missing, and `body` is not a readable field
@@ -97,11 +105,14 @@ async function pages(limit: string): Promise<RowsPage[]> {
 
 		if (!page.more) return result;
 
-		after = String(page.next);
+		after = page.next!;
 	}
 }
 
 const titles = (page: RowsPage) => page.items.map((item) => item['title']);
+
+/** The key inside a page's cursor, which only the server can read. */
+const scannedTo = (page: RowsPage) => (page.next === null ? null : decodeCursor(page.next, 'app', 'articles'));
 
 describe('readRows', () => {
 	test('pages uuid keys in order, with the projected fields', async () => {
@@ -109,11 +120,8 @@ describe('readRows', () => {
 
 		expect(result.map(titles)).toEqual([['Article 0', 'Article 1'], ['Article 2', 'Article 3'], ['Article 4']]);
 
-		expect(result.map(({ next, more }) => ({ next, more }))).toEqual([
-			{ next: keys[1], more: true },
-			{ next: keys[3], more: true },
-			{ next: keys[4], more: false },
-		]);
+		expect(result.map(scannedTo)).toEqual([keys[1], keys[3], keys[4]]);
+		expect(result.map((page) => page.more)).toEqual([true, true, false]);
 
 		expect(result[2]!.items).toEqual([{ id: keys[4], title: 'Article 4', body: null }]);
 		expect(ItemsService).toHaveBeenCalledWith('articles', expect.objectContaining({ accountability: user, schema }));
@@ -133,7 +141,7 @@ describe('readRows', () => {
 		const first = await readRows('app', 'articles', { limit: '2' }, context);
 		await db('articles').where('id', keys[0]!).delete();
 
-		const second = await readRows('app', 'articles', { after: String(first.next), limit: '2' }, context);
+		const second = await readRows('app', 'articles', { after: first.next, limit: '2' }, context);
 
 		expect(titles(second)).toEqual(['Article 2', 'Article 3']);
 	});
@@ -144,17 +152,56 @@ describe('readRows', () => {
 		const result = await pages('2');
 
 		expect(result.map(titles)).toEqual([['Article 0'], [], ['Article 4']]);
-		expect(result[1]).toMatchObject({ next: keys[3], more: true });
+		expect(result[1]!.more).toBe(true);
+		expect(scannedTo(result[1]!)).toBe(keys[3]);
 	});
 
-	test('treats a collection the user cannot read at all as hidden rows', async () => {
+	test('never shows the key of a hidden row', async () => {
+		hidden = new Set(keys);
+
+		for (const page of await pages('1')) {
+			for (const key of keys) {
+				expect(JSON.stringify(page)).not.toContain(key);
+				if (page.next) expect(Buffer.from(page.next, 'base64url').toString('latin1')).not.toContain(key);
+			}
+		}
+	});
+
+	test('scans nothing for a user without read access to the collection', async () => {
+		vi.mocked(fetchPermissions).mockResolvedValue([]);
+		const query = vi.fn();
+		db.on('query', query);
+
+		await expect(readRows('app', 'articles', { limit: '1' }, context)).resolves.toEqual({
+			items: [],
+			next: null,
+			more: false,
+		});
+
+		expect(query).not.toHaveBeenCalled();
+		expect(readMany).not.toHaveBeenCalled();
+
+		expect(fetchPermissions).toHaveBeenCalledWith(
+			{ action: 'read', policies: ['p1'], accountability: user, collections: ['articles'] },
+			{ schema, knex: db },
+		);
+	});
+
+	test('lets an admin read without any permission rule', async () => {
+		vi.mocked(fetchPermissions).mockResolvedValue([]);
+
+		const page = await readRows('app', 'articles', {}, { accountability: { ...user, admin: true }, schema });
+
+		expect(page.items).toHaveLength(5);
+	});
+
+	test('treats a refused read as hidden rows', async () => {
 		readMany.mockRejectedValue(new ForbiddenError());
 
-		await expect(readRows('app', 'articles', { limit: '2' }, context)).resolves.toEqual({
-			items: [],
-			next: keys[1],
-			more: true,
-		});
+		const page = await readRows('app', 'articles', { limit: '2' }, context);
+
+		expect(page).toMatchObject({ items: [], more: true });
+		expect(scannedTo(page)).toBe(keys[1]);
 	});
 
 	test('passes on any other error', async () => {
@@ -176,13 +223,22 @@ describe('readRows', () => {
 		expect(readMany).not.toHaveBeenCalled();
 	});
 
-	test('rejects an invalid target, limit or after', async () => {
+	test('rejects an invalid target or limit', async () => {
 		await expect(readRows('../app', 'articles', {}, context)).rejects.toThrow(/must match/);
 		await expect(readRows('app', 'articles', { limit: '0' }, context)).rejects.toThrow(/limit/);
+	});
 
-		for (const after of ['', 'nope', [keys[0], keys[1]]]) {
-			await expect(readRows('app', 'articles', { after }, context)).rejects.toThrow(/"after"/);
+	test('accepts only its own cursor as after', async () => {
+		const foreign = encodeCursor(keys[0]!, 'app', 'secrets');
+
+		for (const after of ['', 'nope', keys[0], foreign, [foreign, foreign]]) {
+			const read = readRows('app', 'articles', { after }, context);
+
+			await expect(read).rejects.toThrow(InvalidQueryError);
+			await expect(read).rejects.toThrow(/"after"/);
 		}
+
+		expect(readMany).not.toHaveBeenCalled();
 	});
 
 	test('defaults limit to 500 and caps it at 1000', async () => {
