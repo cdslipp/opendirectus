@@ -89,6 +89,7 @@ function createField(overrides: Partial<Field> = {}): Field {
 			group: null,
 			validation: null,
 			searchable: true,
+			sync: null,
 			validation_message: null,
 		},
 		...overrides,

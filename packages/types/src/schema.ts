@@ -16,6 +16,7 @@ export type FieldOverview = {
 	validation: Filter | null;
 	alias: boolean;
 	searchable: boolean;
+	sync: string[];
 };
 
 export type CollectionOverview = {

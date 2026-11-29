@@ -500,6 +500,7 @@ unique: Unique
 index: Index
 searchable: Searchable
 field_searchable: Include field in search queries
+sync_to: Sync to
 updated_on: Updated On
 updated_by: Updated By
 primary_key: Primary Key

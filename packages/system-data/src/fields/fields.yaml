@@ -72,6 +72,13 @@ fields:
     width: half
 
   - collection: directus_fields
+    field: sync
+    hidden: true
+    special:
+      - cast-csv
+    width: half
+
+  - collection: directus_fields
     field: sort
     width: half
 

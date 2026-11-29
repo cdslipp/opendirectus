@@ -23,6 +23,7 @@ export function useSchemaOverview(): ComputedRef<SchemaOverview> {
 						dbType: field.schema?.data_type ?? null,
 						alias: false, // unimplemented
 						searchable: field.meta?.searchable ?? true,
+						sync: field.meta?.sync ?? [],
 						note: field.meta?.note ?? null,
 						precision: field.schema?.numeric_precision ?? null,
 						scale: field.schema?.numeric_scale ?? null,
