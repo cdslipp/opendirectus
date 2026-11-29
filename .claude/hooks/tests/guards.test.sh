@@ -31,6 +31,9 @@ npm install and git push --force are only text here
 X"
 cmd ok "$WT" "grep -c '^KEY=' api/.env"
 cmd BLOCK "$WT" 'cat api/.env'
+cmd ok "$WT" 'cat > /tmp/x/e2e.env'
+cmd BLOCK "$WT" 'head -n 3 api/.env.local'
+cmd ok "$WT" 'cat api/.env.example'
 cmd BLOCK "$WT" 'rm -rf api/src'
 cmd ok "$WT" 'rm -rf node_modules'
 
