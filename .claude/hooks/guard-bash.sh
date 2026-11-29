@@ -101,7 +101,9 @@ if [ "$in_main" = 1 ]; then
 fi
 
 # --- printing secrets ------------------------------------------------------
-if has '(cat|less|more|head|tail|bat|strings|xxd|od)[[:space:]]+[^|;&]*\.env([[:space:]]|$)'; then
+# Reads only: `cat > x.env` (a write) is fine, and so is the committed `.env.example`.
+if has '(cat|less|more|head|tail|bat|strings|xxd|od)[[:space:]]+[^|;&>]*\.env(\.[A-Za-z0-9_-]+)?([[:space:]]|$)' \
+	&& ! has '\.env\.example([[:space:]]|$)'; then
 	block "That would print live credentials into the transcript." \
 		"To check whether a variable is set without revealing it: grep -c '^VARNAME=' api/.env"
 fi
