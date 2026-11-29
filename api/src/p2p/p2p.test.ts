@@ -1,11 +1,11 @@
 import { Endpoint, EndpointAddr, RelayMode, SecretKey } from '@number0/iroh';
 import knex, { type Knex } from 'knex';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { down, up } from '../database/migrations/20261126B-add-p2p-log.js';
 import { IrohRouter } from '../iroh/lib/router.js';
 import { readFrame, writeFrame } from './lib/framing.js';
 import { P2PLogStore } from './lib/log.js';
-import { P2PServer } from './lib/server.js';
+import { type P2PCollectionProvider, P2PServer } from './lib/server.js';
 import { canonicalJson, signPayload, verifyPayload } from './lib/sign.js';
 import {
 	DEFAULT_P2P_ALPN,
@@ -75,6 +75,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 	let clientEndpoint: Endpoint;
 	let router: IrohRouter;
 	let server: P2PServer;
+	let provider: P2PCollectionProvider;
 
 	beforeEach(async () => {
 		db = knex({
@@ -98,18 +99,20 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		rootKey = SecretKey.generate();
 		log = new P2PLogStore(db, rootKey);
 
+		provider = {
+			async getPrimaryKey() {
+				return 'id';
+			},
+			async readAll(collection) {
+				return (await db(collection).select('*').orderBy('id', 'asc')) as Record<string, unknown>[];
+			},
+		};
+
 		server = new P2PServer({
 			collections: ['articles', 'directus_users'],
 			log,
 			secretKey: rootKey,
-			provider: {
-				async getPrimaryKey() {
-					return 'id';
-				},
-				async readAll(collection) {
-					return (await db(collection).select('*').orderBy('id', 'asc')) as Record<string, unknown>[];
-				},
-			},
+			provider,
 		});
 
 		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
@@ -136,6 +139,26 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 			.map((s) => `127.0.0.1:${s.split(':').pop()}`);
 
 		return new EndpointAddr(serverEndpoint.id(), null, addrs);
+	}
+
+	function deferred<T>(): {
+		promise: Promise<T>;
+		resolve: (value: T) => void;
+		reject: (reason?: unknown) => void;
+	} {
+		let resolve!: (value: T) => void;
+		let reject!: (reason?: unknown) => void;
+
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+
+		return { promise, resolve, reject };
+	}
+
+	function isDeltaMessage(message: unknown): message is P2PDeltaMessage {
+		return typeof message === 'object' && message !== null && (message as { type?: string }).type === 'delta';
 	}
 
 	test('Streams verified manifest, initial snapshot, live deltas, and cursor catch-up', async () => {
@@ -221,5 +244,266 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		expect(caughtUp2).toEqual({ type: 'caught_up', collection: 'articles', seq: missed2.seq });
 
 		conn2.close(0n, []);
+	});
+
+	test('delta broadcast while readAll is in flight is delivered after the snapshot', async () => {
+		const rootIssuer = rootKey.public().toString();
+		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
+		const readAllDeferred = deferred<Record<string, unknown>[]>();
+		const readAllStarted = deferred<void>();
+
+		provider.readAll = async () => {
+			readAllStarted.resolve();
+			return readAllDeferred.promise;
+		};
+
+		const conn = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream = await conn.openBi();
+
+		await writeFrame(stream.send, { type: 'hello', version: 1 });
+		await readFrame<P2PManifestMessage>(stream.recv);
+
+		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: 0 });
+		await readAllStarted.promise;
+
+		const bufferedDelta = await log.append({
+			collection: 'articles',
+			action: 'create',
+			key: '3',
+			item: { id: '3', title: 'Buffered post' },
+		});
+
+		await server.broadcast(bufferedDelta);
+
+		readAllDeferred.resolve([
+			{ id: '1', title: 'First post' },
+			{ id: '2', title: 'Second post' },
+		]);
+
+		const snapshot = await readFrame<P2PSnapshotMessage>(stream.recv);
+		const flushedDelta = await readFrame<P2PDeltaMessage>(stream.recv);
+		const caughtUp = await readFrame<P2PCaughtUpMessage>(stream.recv);
+
+		expect(snapshot).toMatchObject({ type: 'snapshot', collection: 'articles', seq: 0 });
+
+		expect(snapshot.items).toEqual([
+			{ id: '1', title: 'First post' },
+			{ id: '2', title: 'Second post' },
+		]);
+
+		expect(await verifyPayload(snapshot as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+
+		expect(flushedDelta).toEqual(bufferedDelta);
+		expect(await verifyPayload(flushedDelta as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+
+		expect(caughtUp).toEqual({ type: 'caught_up', collection: 'articles', seq: bufferedDelta.seq });
+
+		conn.close(0n, []);
+	});
+
+	test('delta broadcast while flushed deltas are being written is delivered exactly once in seq order', async () => {
+		const rootIssuer = rootKey.public().toString();
+		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
+		const readAllDeferred = deferred<Record<string, unknown>[]>();
+		const readAllStarted = deferred<void>();
+		const writeGate = deferred<void>();
+		const flushStarted = deferred<void>();
+
+		provider.readAll = async () => {
+			readAllStarted.resolve();
+			return readAllDeferred.promise;
+		};
+
+		const originalSend = (
+			server as unknown as { send: (session: unknown, message: unknown) => Promise<void> }
+		).send.bind(server);
+
+		let flushDeltaSeen = false;
+
+		const sendSpy = vi.spyOn(
+			server as unknown as { send: (session: unknown, message: unknown) => Promise<void> },
+			'send',
+		);
+
+		sendSpy.mockImplementation(async (session, message) => {
+			if (isDeltaMessage(message)) {
+				if (flushDeltaSeen === false) {
+					flushDeltaSeen = true;
+					flushStarted.resolve();
+				}
+
+				await writeGate.promise;
+			}
+
+			return originalSend(session, message);
+		});
+
+		const conn = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream = await conn.openBi();
+
+		await writeFrame(stream.send, { type: 'hello', version: 1 });
+		await readFrame<P2PManifestMessage>(stream.recv);
+
+		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: 0 });
+		await readAllStarted.promise;
+
+		const bufferedDelta = await log.append({
+			collection: 'articles',
+			action: 'create',
+			key: '3',
+			item: { id: '3', title: 'Buffered during readAll' },
+		});
+
+		await server.broadcast(bufferedDelta);
+
+		readAllDeferred.resolve([
+			{ id: '1', title: 'First post' },
+			{ id: '2', title: 'Second post' },
+		]);
+
+		await flushStarted.promise;
+
+		const lateDelta = await log.append({
+			collection: 'articles',
+			action: 'create',
+			key: '4',
+			item: { id: '4', title: 'Broadcast during flush' },
+		});
+
+		server.broadcast(lateDelta);
+
+		writeGate.resolve();
+
+		const snapshot = await readFrame<P2PSnapshotMessage>(stream.recv);
+		const flushedDelta = await readFrame<P2PDeltaMessage>(stream.recv);
+		const liveDelta = await readFrame<P2PDeltaMessage>(stream.recv);
+		const caughtUp = await readFrame<P2PCaughtUpMessage>(stream.recv);
+
+		expect(snapshot.seq).toBe(0);
+		expect(flushedDelta).toEqual(bufferedDelta);
+		expect(liveDelta).toEqual(lateDelta);
+		expect(await verifyPayload(flushedDelta as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(await verifyPayload(liveDelta as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(caughtUp).toEqual({ type: 'caught_up', collection: 'articles', seq: lateDelta.seq });
+
+		// Reconnecting from the latest cursor must not replay either delta.
+		const conn2 = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream2 = await conn2.openBi();
+
+		await writeFrame(stream2.send, { type: 'hello', version: 1 });
+		await readFrame<P2PManifestMessage>(stream2.recv);
+
+		await writeFrame(stream2.send, { type: 'sync', collection: 'articles', since_seq: lateDelta.seq });
+		const caughtUp2 = await readFrame<P2PCaughtUpMessage>(stream2.recv);
+		expect(caughtUp2).toEqual({ type: 'caught_up', collection: 'articles', seq: lateDelta.seq });
+
+		sendSpy.mockRestore();
+		conn.close(0n, []);
+		conn2.close(0n, []);
+	});
+
+	test('delta broadcast while readSince is in flight is delivered exactly once', async () => {
+		const rootIssuer = rootKey.public().toString();
+		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
+		const readSinceDeferred = deferred<void>();
+
+		const missed1 = await log.append({
+			collection: 'articles',
+			action: 'update',
+			key: '2',
+			item: { id: '2', title: 'Updated before catch-up' },
+		});
+
+		const missed2 = await log.append({
+			collection: 'articles',
+			action: 'delete',
+			key: '1',
+			item: null,
+		});
+
+		const originalReadSince = log.readSince.bind(log);
+
+		vi.spyOn(log, 'readSince').mockImplementation(async (collection, sinceSeq) => {
+			const result = await originalReadSince(collection, sinceSeq);
+			await readSinceDeferred.promise;
+			return result;
+		});
+
+		const conn = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream = await conn.openBi();
+
+		await writeFrame(stream.send, { type: 'hello', version: 1 });
+		await readFrame<P2PManifestMessage>(stream.recv);
+
+		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: missed1.seq });
+
+		const liveDelta = await log.append({
+			collection: 'articles',
+			action: 'create',
+			key: '3',
+			item: { id: '3', title: 'Live during catch-up' },
+		});
+
+		await server.broadcast(liveDelta);
+
+		readSinceDeferred.resolve();
+
+		const replay1 = await readFrame<P2PDeltaMessage>(stream.recv);
+		const replay2 = await readFrame<P2PDeltaMessage>(stream.recv);
+		const caughtUp = await readFrame<P2PCaughtUpMessage>(stream.recv);
+
+		expect(replay1).toEqual(missed2);
+		expect(replay2).toEqual(liveDelta);
+		expect(await verifyPayload(replay1 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(await verifyPayload(replay2 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(caughtUp).toEqual({ type: 'caught_up', collection: 'articles', seq: liveDelta.seq });
+
+		// Reconnecting from the same cursor must not replay the buffered delta again.
+		const conn2 = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream2 = await conn2.openBi();
+
+		await writeFrame(stream2.send, { type: 'sync', collection: 'articles', since_seq: liveDelta.seq });
+		const caughtUp2 = await readFrame<P2PCaughtUpMessage>(stream2.recv);
+		expect(caughtUp2).toEqual({ type: 'caught_up', collection: 'articles', seq: liveDelta.seq });
+
+		conn.close(0n, []);
+		conn2.close(0n, []);
+	});
+
+	test('latestSeq is read before readAll for since_seq = 0', async () => {
+		const readAllDeferred = deferred<Record<string, unknown>[]>();
+		let latestSeqResolved = false;
+
+		const originalLatestSeq = log.latestSeq.bind(log);
+
+		log.latestSeq = async (collection) => {
+			const result = await originalLatestSeq(collection);
+			latestSeqResolved = true;
+			return result;
+		};
+
+		provider.readAll = async () => {
+			expect(latestSeqResolved).toBe(true);
+			return readAllDeferred.promise;
+		};
+
+		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
+		const conn = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream = await conn.openBi();
+
+		await writeFrame(stream.send, { type: 'hello', version: 1 });
+		await readFrame<P2PManifestMessage>(stream.recv);
+
+		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: 0 });
+
+		readAllDeferred.resolve([
+			{ id: '1', title: 'First post' },
+			{ id: '2', title: 'Second post' },
+		]);
+
+		const snapshot = await readFrame<P2PSnapshotMessage>(stream.recv);
+		expect(snapshot.type).toBe('snapshot');
+
+		conn.close(0n, []);
 	});
 });

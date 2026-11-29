@@ -23,6 +23,10 @@ interface PeerSession {
 	connection: Connection;
 	send: SendStream;
 	subscriptions: Set<string>;
+	/** Buffered deltas per collection while catching up; `null` means live (no buffering). */
+	buffers: Map<string, P2PDeltaMessage[] | null>;
+	/** Highest delta seq actually queued to `send` for each collection. */
+	lastSeq: Map<string, number>;
 	queue: Promise<void>;
 }
 
@@ -84,6 +88,8 @@ export class P2PServer {
 				connection,
 				send: stream.send,
 				subscriptions: new Set(),
+				buffers: new Map(),
+				lastSeq: new Map(),
 				queue: Promise.resolve(),
 			};
 
@@ -106,7 +112,19 @@ export class P2PServer {
 	/** Broadcast a newly appended signed delta to every session subscribed to its collection. */
 	async broadcast(delta: P2PDeltaMessage): Promise<void> {
 		const targets = [...this.sessions].filter((session) => session.subscriptions.has(delta.collection));
-		await Promise.all(targets.map((session) => this.send(session, delta)));
+
+		await Promise.all(
+			targets.map((session) => {
+				const buffer = session.buffers.get(delta.collection);
+
+				if (Array.isArray(buffer)) {
+					buffer.push(delta);
+					return Promise.resolve();
+				}
+
+				return this.send(session, delta);
+			}),
+		);
 	}
 
 	/** Close all connected community node sessions. */
@@ -168,8 +186,15 @@ export class P2PServer {
 				return;
 			}
 
+			// Subscribe and start buffering live deltas for this collection before reading the
+			// log or collection state. This closes the race where a delta is broadcast while
+			// the snapshot / catch-up window is in flight.
+			session.subscriptions.add(collection);
+			session.buffers.set(collection, []);
+
 			if (sinceSeq === 0) {
-				const [seq, items] = await Promise.all([this.log.latestSeq(collection), this.provider.readAll(collection)]);
+				const seq = await this.log.latestSeq(collection);
+				const items = await this.provider.readAll(collection);
 
 				const unsigned = {
 					type: 'snapshot' as const,
@@ -184,8 +209,9 @@ export class P2PServer {
 				};
 
 				await this.send(session, snapshot);
-				session.subscriptions.add(collection);
-				await this.send(session, { type: 'caught_up', collection, seq });
+				const flushedSeq = await this.flushBuffer(session, collection, seq);
+				const caughtUpSeq = Math.max(flushedSeq, session.lastSeq.get(collection) ?? 0);
+				await this.send(session, { type: 'caught_up', collection, seq: caughtUpSeq });
 				return;
 			}
 
@@ -197,8 +223,9 @@ export class P2PServer {
 				lastSeq = delta.seq;
 			}
 
-			session.subscriptions.add(collection);
-			await this.send(session, { type: 'caught_up', collection, seq: lastSeq });
+			const flushedSeq = await this.flushBuffer(session, collection, lastSeq);
+			const caughtUpSeq = Math.max(flushedSeq, session.lastSeq.get(collection) ?? 0);
+			await this.send(session, { type: 'caught_up', collection, seq: caughtUpSeq });
 			return;
 		}
 
@@ -209,7 +236,32 @@ export class P2PServer {
 		});
 	}
 
+	private flushBuffer(session: PeerSession, collection: string, afterSeq: number): Promise<number> {
+		const buffer = session.buffers.get(collection);
+
+		if (!Array.isArray(buffer)) {
+			return Promise.resolve(afterSeq);
+		}
+
+		const toSend = buffer.filter((delta) => delta.seq > afterSeq).sort((a, b) => a.seq - b.seq);
+
+		// Go live synchronously before queueing the sends. Any delta broadcast after this
+		// point is sent directly and is queued after the flushed deltas by session.queue.
+		session.buffers.set(collection, null);
+		buffer.length = 0;
+
+		if (toSend.length === 0) {
+			return Promise.resolve(afterSeq);
+		}
+
+		return Promise.all(toSend.map((delta) => this.send(session, delta))).then(() => toSend[toSend.length - 1]!.seq);
+	}
+
 	private send(session: PeerSession, message: unknown): Promise<void> {
+		if (isDeltaMessage(message)) {
+			session.lastSeq.set(message.collection, message.seq);
+		}
+
 		session.queue = session.queue.then(async () => {
 			try {
 				await writeFrame(session.send, message);
@@ -222,6 +274,10 @@ export class P2PServer {
 
 		return session.queue;
 	}
+}
+
+function isDeltaMessage(message: unknown): message is P2PDeltaMessage {
+	return typeof message === 'object' && message !== null && (message as { type?: string }).type === 'delta';
 }
 
 function closeQuietly(connection: Connection, reason: string): void {
