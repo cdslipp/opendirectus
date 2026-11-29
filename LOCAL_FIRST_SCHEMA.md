@@ -278,6 +278,8 @@ State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starti
 | `schema_hash`         | hash of the applied schema                                         |
 | `schema`              | the applied `LocalSchema` as JSON                                  |
 | `cursor:<collection>` | the collection's sync cursor, deleted by any migration step for it |
+| `server_schema_hash`  | `schema_hash` of the last accepted `changes` response              |
+| `permissions_hash`    | its `permissions_hash`; a new value deletes every cursor           |
 
 ## Known gaps (accepted for v1)
 

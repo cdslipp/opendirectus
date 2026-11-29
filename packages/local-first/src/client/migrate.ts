@@ -1,6 +1,7 @@
 import { emitColumn, emitCreateTable, quoteIdentifier } from '../emit-sqlite.js';
 import type { LocalCollection, LocalSchema } from '../types.js';
 import type { SqlDriver } from './driver.js';
+import { cursorKey, readMeta, transaction, writeMeta } from './meta.js';
 import { type MigrationStep, planMigration } from './plan.js';
 
 export type MigrationReport = {
@@ -51,7 +52,7 @@ async function applyStep(db: SqlDriver, schema: LocalSchema, step: MigrationStep
 	}
 
 	// After any step the local rows no longer match the server's, so the cursor no longer holds.
-	await db.exec('DELETE FROM "_meta" WHERE key = ?', [`cursor:${step.collection}`]);
+	await db.exec('DELETE FROM "_meta" WHERE key = ?', [cursorKey(step.collection)]);
 
 	const table = quoteIdentifier(step.collection);
 
@@ -73,27 +74,4 @@ async function applyStep(db: SqlDriver, schema: LocalSchema, step: MigrationStep
 /** Only for collections the plan took from `schema`, so the lookup always succeeds. */
 function findCollection(schema: LocalSchema, name: string): LocalCollection {
 	return schema.collections.find((entry) => entry.collection === name)!;
-}
-
-async function transaction(db: SqlDriver, run: () => Promise<void>): Promise<void> {
-	await db.exec('BEGIN');
-
-	try {
-		await run();
-		await db.exec('COMMIT');
-	} catch (error) {
-		// SQLite rolls back by itself after some errors; don't let that hide the first one.
-		await db.exec('ROLLBACK').catch(() => undefined);
-		throw error;
-	}
-}
-
-async function readMeta(db: SqlDriver, key: string): Promise<string | null> {
-	const rows = await db.all<{ value: string }>('SELECT value FROM "_meta" WHERE key = ?', [key]);
-
-	return rows[0]?.value ?? null;
-}
-
-async function writeMeta(db: SqlDriver, key: string, value: string): Promise<void> {
-	await db.exec('INSERT OR REPLACE INTO "_meta" (key, value) VALUES (?, ?)', [key, value]);
 }
