@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { ForbiddenError } from '@directus/errors';
 import { canonicalJson, hashSchema, projectSchema } from '@directus/local-first';
 import type { Accountability, Item, SchemaOverview, Snapshot, SnapshotField } from '@directus/types';
 import knex, { type Knex } from 'knex';
@@ -146,13 +145,23 @@ describe('readChanges', () => {
 		]);
 	});
 
-	test('reports every row as a delete when the collection is not readable at all', async () => {
-		await log.append('articles', '1', 'upsert');
-		readMany.mockRejectedValue(new ForbiddenError());
+	test('a collection without read access produces no entries while paging still advances', async () => {
+		await log.append('articles', '1', 'upsert'); // 1
+		await log.append('articles', '2', 'upsert'); // 2
+		await log.append('articles', '3', 'upsert'); // 3
 
-		const page = await readChanges('app', { since: '0' }, context);
+		vi.mocked(fetchPermissions).mockResolvedValue([]);
 
-		expect(page.changes).toEqual([{ seq: 1, collection: 'articles', key: '1', action: 'delete', item: null }]);
+		const page1 = await readChanges('app', { since: '0', limit: '2' }, context);
+
+		expect(page1.changes).toEqual([]);
+		expect(page1).toMatchObject({ next: 2, more: true });
+		expect(readMany).not.toHaveBeenCalled();
+
+		const page2 = await readChanges('app', { since: String(page1.next), limit: '2' }, context);
+
+		expect(page2.changes).toEqual([]);
+		expect(page2).toMatchObject({ next: 3, more: false });
 	});
 
 	test('sends a projected field the user cannot read as null, and never unprojected fields', async () => {
@@ -199,6 +208,21 @@ describe('readChanges', () => {
 
 		const admin = await readChanges('app', {}, { accountability: { ...user, admin: true }, schema });
 		expect(admin.permissions_hash).toBe('admin');
+	});
+
+	test('an admin sees everything even without permissions', async () => {
+		await log.append('articles', '1', 'upsert'); // 1
+		await log.append('articles', '2', 'delete'); // 2
+
+		vi.mocked(fetchPermissions).mockResolvedValue([]);
+
+		const admin = { ...user, admin: true };
+		const page = await readChanges('app', { since: '0' }, { accountability: admin, schema });
+
+		expect(page.changes).toEqual([
+			{ seq: 1, collection: 'articles', key: '1', action: 'upsert', item: { id: '1', title: 'One', body: 'Body one' } },
+			{ seq: 2, collection: 'articles', key: '2', action: 'delete', item: null },
+		]);
 	});
 
 	test('a target nobody syncs to has no collections and no changes', async () => {

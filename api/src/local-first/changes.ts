@@ -8,6 +8,7 @@ import { type SyncAction, SyncLog, type SyncLogEntry } from './log.js';
 import { emptyProjection } from './projection.js';
 import {
 	assertTarget,
+	canRead,
 	parseInteger,
 	parseLimit,
 	projectItem,
@@ -58,9 +59,17 @@ export async function readChanges(
 	}
 
 	const { entries, more } = await log.changesSince(since, collections, limit);
-	const items = await readUpserts(entries, context);
 
-	const changes = entries.map((entry): Change => {
+	const readableCollections = new Set<string>();
+
+	for (const collection of collections) {
+		if (await canRead(collection, context)) readableCollections.add(collection);
+	}
+
+	const readableEntries = entries.filter((entry) => readableCollections.has(entry.collection));
+	const items = await readUpserts(readableEntries, context);
+
+	const changes = readableEntries.map((entry): Change => {
 		const row = entry.action === 'upsert' ? items.get(entry.collection)?.get(entry.key) : undefined;
 		const base = { seq: entry.seq, collection: entry.collection, key: entry.key };
 
