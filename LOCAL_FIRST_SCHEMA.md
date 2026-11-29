@@ -257,10 +257,10 @@ with `_`, so they can't collide.
 
 ## Order of work
 
-1. ⬜ `sync` field setting (migration, system-data, types, `get-schema`, app UI).
-2. ⬜ `@directus/local-first`: `projectSchema`, `hashSchema`, `emitTypeScript`, `emitSqlite`, CLI with `--check`.
-3. ⬜ p2p exporter: fix the snapshot/subscribe race (below), then export the projection (fields + manifest schema).
-4. ⬜ P2P_PROTOCOL.md: document `schema` / `schema_hash` in the manifest.
+1. ✅ `sync` field setting (migration, system-data, types, `get-schema`, app UI).
+2. ✅ `@directus/local-first`: `projectSchema`, `hashSchema`, `emitTypeScript`, `emitSqlite`, CLI with `--check`.
+3. ✅ p2p exporter: fix the snapshot/subscribe race (below), then export the projection (fields + manifest schema).
+4. ✅ P2P_PROTOCOL.md: document `schema` / `schema_hash` in the manifest.
 5. Later: PWA sync engine (cursor sync over REST/WS into OPFS SQLite, outbox), public schema-hash endpoint, chunked
    snapshots, Drizzle emitter.
 

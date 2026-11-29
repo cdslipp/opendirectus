@@ -1,41 +1,11 @@
+import { canonicalJson } from '@directus/local-first';
 import type { SecretKey } from '@number0/iroh';
 import type { P2PAuth } from '../types.js';
 
+/** One canonicalisation for signatures and schema hashes, shared with `@directus/local-first`. */
+export { canonicalJson };
+
 const DOMAIN_PREFIX = 'directus/p2p/0:';
-
-/**
- * Deterministic JSON serialization with recursively sorted object keys and no insignificant
- * whitespace, so TypeScript and Rust verifiers hash/sign identical byte sequences.
- */
-export function canonicalJson(value: unknown): string {
-	// Objects with a `toJSON` method (e.g. `Date`) serialize as their `toJSON` result on the wire, so
-	// canonical JSON must hash the same value `JSON.stringify` would emit, not `{}`.
-	if (value !== null && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-		return canonicalJson((value as { toJSON: () => unknown }).toJSON());
-	}
-
-	if (typeof value === 'bigint') {
-		return JSON.stringify(value.toString());
-	}
-
-	if (value === null || typeof value !== 'object') {
-		return JSON.stringify(value);
-	}
-
-	if (Array.isArray(value)) {
-		return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
-	}
-
-	const entries = Object.entries(value as Record<string, unknown>)
-		.filter(([, v]) => v !== undefined)
-		.sort(([a], [b]) => {
-			if (a < b) return -1;
-			if (a > b) return 1;
-			return 0;
-		});
-
-	return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
-}
 
 /** Domain-separated UTF-8 bytes signed for any protocol payload (excluding `auth`). */
 export function signingBytes(payload: Record<string, unknown>): number[] {

@@ -1,3 +1,5 @@
+import { hashSchema } from '@directus/local-first';
+import type { Snapshot, SnapshotField } from '@directus/types';
 import { Endpoint, EndpointAddr, RelayMode, SecretKey } from '@number0/iroh';
 import knex, { type Knex } from 'knex';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -5,6 +7,7 @@ import { down, up } from '../database/migrations/20261126B-add-p2p-log.js';
 import { IrohRouter } from '../iroh/lib/router.js';
 import { readFrame, writeFrame } from './lib/framing.js';
 import { P2PLogStore } from './lib/log.js';
+import { buildProjection, type P2PProjection } from './lib/projection.js';
 import { type P2PCollectionProvider, P2PServer } from './lib/server.js';
 import { canonicalJson, signPayload, verifyPayload } from './lib/sign.js';
 import {
@@ -67,6 +70,33 @@ describe('P2P signing & canonical JSON', () => {
 	});
 });
 
+function snapshotField(collection: string, field: string, sync: string[] | null, primary = false): SnapshotField {
+	return {
+		collection,
+		field,
+		type: 'string',
+		meta: { collection, field, sync },
+		schema: { is_primary_key: primary, is_nullable: !primary, default_value: null, has_auto_increment: false },
+	} as unknown as SnapshotField;
+}
+
+/** `articles` syncs `title` to `admin` but not `secret`; `drafts` is public but syncs nothing. */
+const schemaSnapshot = {
+	version: 1,
+	directus: '0.0.0',
+	vendor: 'sqlite',
+	collections: [],
+	fields: [
+		snapshotField('articles', 'id', null, true),
+		snapshotField('articles', 'title', ['admin']),
+		snapshotField('articles', 'secret', null),
+		snapshotField('drafts', 'id', null, true),
+		snapshotField('drafts', 'body', ['app']),
+	],
+	systemFields: [],
+	relations: [],
+} as Snapshot;
+
 describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 	let db: Knex;
 	let rootKey: SecretKey;
@@ -76,6 +106,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 	let router: IrohRouter;
 	let server: P2PServer;
 	let provider: P2PCollectionProvider;
+	let projection: P2PProjection;
 
 	beforeEach(async () => {
 		db = knex({
@@ -89,27 +120,32 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		await db.schema.createTable('articles', (table) => {
 			table.string('id').primary();
 			table.string('title').notNullable();
+			table.string('secret');
 		});
 
 		await db('articles').insert([
-			{ id: '1', title: 'First post' },
-			{ id: '2', title: 'Second post' },
+			{ id: '1', title: 'First post', secret: 'hidden' },
+			{ id: '2', title: 'Second post', secret: 'hidden' },
 		]);
+
+		projection = await buildProjection(schemaSnapshot, 'admin', ['articles', 'drafts', 'directus_users']);
 
 		rootKey = SecretKey.generate();
 		log = new P2PLogStore(db, rootKey);
 
 		provider = {
-			async getPrimaryKey() {
-				return 'id';
+			async getExport() {
+				// `directus_users` must be refused even if a provider lists it
+				const collections = [...projection.fields.keys(), 'directus_users'];
+				return { schema: projection.schema, hash: projection.hash, collections };
 			},
 			async readAll(collection) {
-				return (await db(collection).select('*').orderBy('id', 'asc')) as Record<string, unknown>[];
+				const fields = projection.fields.get(collection) ?? [];
+				return (await db(collection).select(fields).orderBy('id', 'asc')) as Record<string, unknown>[];
 			},
 		};
 
 		server = new P2PServer({
-			collections: ['articles', 'directus_users'],
 			log,
 			secretKey: rootKey,
 			provider,
@@ -174,12 +210,23 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 
 		expect(manifest.type).toBe('manifest');
 		expect(manifest.collections).toEqual([{ name: 'articles', primary_key: 'id', latest_seq: 0 }]);
+		expect(manifest.schema).toEqual(projection.schema);
+		expect(manifest.schema.collections.map((c) => c.collection)).toEqual(['articles']);
+		expect(manifest.schema_hash).toBe(await hashSchema(manifest.schema));
 		expect(await verifyPayload(manifest as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+
+		const tampered = { ...manifest, schema_hash: '0'.repeat(64) };
+		expect(await verifyPayload(tampered as unknown as Record<string, unknown>, rootIssuer)).toBe(false);
 
 		// 2. System tables are never exposed even if listed in config
 		await writeFrame(stream1.send, { type: 'sync', collection: 'directus_users', since_seq: 0 });
 		const errMsg = await readFrame<P2PErrorMessage>(stream1.recv);
 		expect(errMsg).toMatchObject({ type: 'error', code: 'UNKNOWN_COLLECTION' });
+
+		// A public collection with no synced fields is not exported either
+		await writeFrame(stream1.send, { type: 'sync', collection: 'drafts', since_seq: 0 });
+		const draftsErr = await readFrame<P2PErrorMessage>(stream1.recv);
+		expect(draftsErr).toMatchObject({ type: 'error', code: 'UNKNOWN_COLLECTION' });
 
 		// 3. Initial snapshot sync (since_seq = 0)
 		await writeFrame(stream1.send, { type: 'sync', collection: 'articles', since_seq: 0 });
@@ -188,6 +235,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 
 		expect(snapshot.type).toBe('snapshot');
 
+		// Only projected fields: `secret` is in the table but not synced to the target
 		expect(snapshot.items).toEqual([
 			{ id: '1', title: 'First post' },
 			{ id: '2', title: 'Second post' },

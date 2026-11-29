@@ -50,17 +50,28 @@ Client sends:
 { "type": "hello", "version": 1 }
 ```
 
-Server replies with a signed manifest of all configured `P2P_PUBLIC_COLLECTIONS`:
+Server replies with a signed manifest of the **exported collections**:
+`P2P_PUBLIC_COLLECTIONS ∩ collections in the p2p target`. The target is `P2P_SYNC_TARGET` (default `admin`); see
+[LOCAL_FIRST_SCHEMA.md](./LOCAL_FIRST_SCHEMA.md#decentralized-the-schema-travels-with-the-data).
 
-```json
+```jsonc
 {
 	"type": "manifest",
 	"version": 1,
 	"generated_at": "2026-11-26T22:00:00.000Z",
+	"schema": { "version": 1, "target": "admin", "collections": [ … ] }, // LocalSchema
+	"schema_hash": "3f2a…",
 	"collections": [{ "name": "articles", "primary_key": "id", "latest_seq": 42 }],
-	"auth": { "alg": "ed25519", "issuer": "...", "sig": "..." }
+	"auth": { "alg": "ed25519", "issuer": "...", "sig": "..." },
 }
 ```
+
+- `schema` is the `LocalSchema` from `@directus/local-first`'s `projectSchema` for the target, restricted to the
+  exported collections. A node creates and migrates its local tables from it.
+- `schema_hash` is `hashSchema(schema)`: the hex SHA-256 of `canonicalJson(schema)`. A node stores the hash it built its
+  tables from and migrates when it changes.
+- Both are covered by `auth`, like the rest of the manifest, so a schema relayed through another node is still genuine.
+- A public collection with no fields synced to the target is not exported, and the server logs a warning.
 
 ### 2. Collection Sync (`sync` → `snapshot` | `delta`_ → `caught_up` → live `delta`_)
 
@@ -101,9 +112,17 @@ Client requests sync for each collection it wants to replicate:
 - **Live tail**: After `caught_up`, the connection remains subscribed to `collection` and receives new signed `delta`
   frames as writes happen on Directus.
 
+### Item shape
+
+Snapshot `items` and delta `item`s carry **only the projected fields** of `manifest.schema` (the primary key plus the
+fields synced to the target), with values shaped as the Directus REST API returns them. A receiver MUST ignore fields it
+doesn't know, so a field added on the server never breaks an older node. (Deltas logged before a field was added or
+removed keep the shape they were logged with.)
+
 ### 3. Errors
 
-If a client requests a collection not in `P2P_PUBLIC_COLLECTIONS` or sends a malformed message, the server sends:
+If a client requests a collection that is not exported (not in `P2P_PUBLIC_COLLECTIONS`, or with no fields in the
+target) or sends a malformed message, the server sends:
 
 ```json
 { "type": "error", "code": "UNKNOWN_COLLECTION", "message": "Collection is not replicated" }
@@ -111,8 +130,9 @@ If a client requests a collection not in `P2P_PUBLIC_COLLECTIONS` or sends a mal
 
 ## Security & Trust Properties
 
-- **Public-read Tier 2 only (v1)**: Only collections explicitly listed in `P2P_PUBLIC_COLLECTIONS` are exported. System
-  tables (`directus_users`, `directus_sessions`, etc.) are never exposed.
+- **Public-read Tier 2 only (v1)**: Only collections explicitly listed in `P2P_PUBLIC_COLLECTIONS` are exported, and
+  only their fields synced to the target. System tables (`directus_users`, `directus_sessions`, etc.) and `hash` fields
+  are never exposed.
 - **No bus access**: Community nodes dial `directus/p2p/0` and are never added to `IROH_PEERS` or `directus/bus/0`.
 - **Relay-safe**: Every `manifest`, `snapshot`, and `delta` carries an `auth` signature from the root key, so community
   nodes can safely relay deltas to each other in v2 without weakening trust.
