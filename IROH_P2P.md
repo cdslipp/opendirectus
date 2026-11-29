@@ -8,6 +8,8 @@ anchor and superpeer for a decentralized data layer.
 > [AUTH_NATIVE.md](./AUTH_NATIVE.md) (native passkey / magic-link login, the on-ramp that mints device capabilities).
 > [P2P_COMMUNITY_NODES.md](./P2P_COMMUNITY_NODES.md) (2026-09-29) revises tier 2 below: the Tauri desktop app is an
 > org-run community node (a self-hosted superpeer), not a per-user client.
+> [LOCAL_FIRST_SCHEMA.md](./LOCAL_FIRST_SCHEMA.md) (2026-11-28): how every client's local SQLite schema is generated
+> from Directus field metadata (`directus_fields.sync`) and carried in the signed p2p manifest.
 
 > **Status — 2026-09-29.** **Phase 1 is implemented and verified through rung 3.** `BusIroh` carries real Directus
 > traffic between nodes with no Redis, and schema and permission changes propagate correctly between them. See
