@@ -107,6 +107,9 @@ A write that lands during step 2 has `seq > S`, so step 3 delivers it, and apply
 same ordering argument as the `P2PServer` snapshot fix: read the cursor, _then_ the rows. Existing rows need no backfill
 into the log, and retention can delete old log rows freely.
 
+After paging a collection, the client also removes the local rows step 2 didn't return. A resync keeps old rows, and one
+that was deleted or hidden before S would otherwise never leave the device.
+
 **Existence leak, accepted:** a `delete` for a row the user never saw tells them that some key changed. Keys are usually
 UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary keys), don't sync it.
 

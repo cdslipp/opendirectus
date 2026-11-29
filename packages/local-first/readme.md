@@ -30,3 +30,19 @@ const sql = emitSqlite(schema, hash);
 ```
 
 Everything but the CLI is isomorphic: it runs in Node and in the browser.
+
+## Sync
+
+In a client, `migrate` brings the local database up to the generated schema, and `createSync` pulls the rows into it.
+See [LOCAL_FIRST_SYNC.md](../../LOCAL_FIRST_SYNC.md#client-directuslocal-first-sync).
+
+```ts
+import { createSync, type LocalSchema, migrate } from '@directus/local-first';
+import generated from './generated/schema.json';
+
+const schema = generated.schema as LocalSchema;
+await migrate(db, schema, generated.schema_hash);
+
+const sync = createSync({ db, schema, url, token: () => auth.token });
+const report = await sync.pull(); // pull again at once when report.resynced
+```
