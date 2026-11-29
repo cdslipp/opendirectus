@@ -47,6 +47,33 @@ const sync = createSync({ db, schema, url, token: () => auth.token });
 const report = await sync.pull(); // pull again at once when report.resynced
 ```
 
+## Browser (sqlite-wasm)
+
+`@directus/local-first/sqlite-wasm` adapts a database from the official
+[@sqlite.org/sqlite-wasm](https://www.npmjs.com/package/@sqlite.org/sqlite-wasm) build to the `db` above. Install that
+package next to this one: this one takes no dependency on it. In a SvelteKit app, open the database in a web worker
+(from `new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })`):
+
+```ts
+// src/lib/db/worker.ts
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import { createSync, type LocalSchema, migrate } from '@directus/local-first';
+import { fromSqliteWasm } from '@directus/local-first/sqlite-wasm';
+import generated from './generated/schema.json';
+
+const sqlite3 = await sqlite3InitModule();
+const db = fromSqliteWasm(new sqlite3.oo1.OpfsDb('/mydb.sqlite3'));
+
+const schema = generated.schema as LocalSchema;
+await migrate(db, schema, generated.schema_hash); // turns foreign keys off itself
+
+const sync = createSync({ db, schema, url, token: () => auth.token });
+await sync.pull();
+```
+
+OPFS needs the page to be cross-origin isolated, so the server must send `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` headers, in development and production alike.
+
 ## Writes
 
 `write` changes the local row at once and queues the change in the `_outbox` table. `push` sends the queue through the

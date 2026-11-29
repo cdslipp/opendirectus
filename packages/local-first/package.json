@@ -21,6 +21,7 @@
 	"sideEffects": false,
 	"exports": {
 		".": "./dist/index.js",
+		"./sqlite-wasm": "./dist/drivers/sqlite-wasm.js",
 		"./package.json": "./package.json"
 	},
 	"bin": {
@@ -31,7 +32,7 @@
 	],
 	"scripts": {
 		"build": "pnpm run '/^bundle|typecheck$/'",
-		"bundle": "tsdown src/index.ts src/bin.ts --dts",
+		"bundle": "tsdown src/index.ts src/drivers/sqlite-wasm.ts src/bin.ts --dts",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
 		"typecheck": "tsc --noEmit"
@@ -41,6 +42,7 @@
 	},
 	"devDependencies": {
 		"@directus/tsconfig": "catalog:",
+		"@sqlite.org/sqlite-wasm": "catalog:",
 		"@types/node": "catalog:",
 		"@vitest/coverage-v8": "catalog:",
 		"tsdown": "catalog:",

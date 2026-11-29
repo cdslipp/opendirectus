@@ -90,6 +90,7 @@ catalog:
   '@shopify/semaphore': 3.1.0
   '@sindresorhus/slugify': 2.2.1
   '@smithy/node-http-handler': 4.4.5
+  '@sqlite.org/sqlite-wasm': 3.54.1-build1
   '@supabase/storage-js': 2.81.0
   '@tinymce/tinymce-vue': 6.3.0
   '@turf/meta': 7.2.0
