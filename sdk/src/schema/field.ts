@@ -25,6 +25,7 @@ export type DirectusField<Schema = any> = {
 			conditions: FieldMetaConditionType[] | null;
 			required: boolean;
 			searchable: boolean;
+			sync: string[] | null;
 			group: string | null;
 			validation: Record<string, any> | null;
 			validation_message: string | null;
