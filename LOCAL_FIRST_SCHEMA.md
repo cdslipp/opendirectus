@@ -54,7 +54,7 @@ Modelled on upstream's field-level `searchable` (commit `f133888fcd`). Same laye
 
 | Layer                                                                          | Change                                                                    |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `api/src/database/migrations/20261128A-add-field-sync.ts`                      | `directus_fields.sync`, nullable string (CSV), default `NULL`             |
+| `api/src/database/migrations/20251012B-add-field-sync.ts`                      | `directus_fields.sync`, nullable string (CSV), default `NULL`             |
 | `packages/system-data/src/fields/fields.yaml`                                  | `sync` with `special: [cast-csv]`, hidden, like `special`                 |
 | `packages/types/src/fields.ts` `FieldMeta`                                     | `sync: string[] \| null`                                                  |
 | `packages/types/src/schema.ts` `FieldOverview` + `api/src/utils/get-schema.ts` | `sync: string[]` (empty when unset), for runtime use by the p2p exporter  |
