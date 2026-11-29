@@ -89,8 +89,11 @@ prompt takes as long as the change, do the change.
 
 ## Guards
 
-`.claude/hooks/guard-bash.sh` and `guard-paths.sh` run before every Bash and Edit/Write call in Claude Code. They run in
-OpenCode too, through `.opencode/plugins/guards.js`. They block:
+`.claude/hooks/guard-bash.sh` and `guard-paths.sh` run before every Bash and Edit/Write call in Claude Code. Every
+worker pane also gets `scripts/agent-bin` first on `PATH`: `git`, `npm`, `yarn`, `bun` and `pnpm` shims that run
+`guard-bash.sh` before the real binary. The shims are the only guard OpenCode, Codex and agy get. OpenCode 2.x plugins
+(`setup(context)`) have no tool-call hook, so an `.opencode/plugins` guard loads but never fires; checked against
+OpenCode 2.4.2 on 2026-11-28. Together they block:
 
 - npm/yarn/bun installs and runs (pnpm only), and the interactive `pnpm changeset`
 - force-pushes, anything aimed at the `upstream` remote (directus/directus), and pushing `main` or `camVersion`
@@ -99,8 +102,9 @@ OpenCode too, through `.opencode/plugins/guards.js`. They block:
 - printing or editing `.env` files, editing `dist/`, `node_modules/`, `coverage/` or `pnpm-lock.yaml`
 - recursive deletes in the repo, except build output
 
-Test them with `.claude/hooks/tests/guards.test.sh`. agy and Codex don't run the guards, so the footer tells them not to
-commit; the coordinator commits their diff from a guarded agent.
+Test them with `.claude/hooks/tests/guards.test.sh` and `shims.test.sh`. The shims are a seatbelt, not a sandbox: an
+agent that calls `/usr/bin/git` directly goes around them, and nothing outside Claude Code checks edits. OpenCode
+workers commit; agy and Codex leave their changes uncommitted, and the coordinator reviews and commits them.
 
 ## Rules
 

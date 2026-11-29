@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# PATH shim that runs .claude/hooks/guard-bash.sh before the real command, so agents
+# without Claude Code hooks (OpenCode 2.x, Codex, agy) refuse the same commands.
+# scripts/herdr-task.sh puts this directory first on PATH in every worker pane; git, npm,
+# yarn, bun and pnpm here are symlinks to this file. See agents/herdr.md > Guards.
+set -uo pipefail
+
+self_dir=$(cd "$(dirname "$0")" && pwd)
+name=$(basename "$0")
+guard="$self_dir/../../.claude/hooks/guard-bash.sh"
+
+# The real binary: the first $name on PATH outside this directory.
+real=
+IFS=: read -ra dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+	[ "$(cd "$d" 2>/dev/null && pwd)" = "$self_dir" ] && continue
+	[ -x "$d/$name" ] && { real="$d/$name"; break; }
+done
+[ -n "$real" ] || { echo "guard-shim: no real $name on PATH" >&2; exit 127; }
+
+# The guard itself runs git; those calls must not come back through the guard.
+if [ -z "${AGENT_GUARD_ACTIVE:-}" ] && [ -x "$guard" ]; then
+	AGENT_GUARD_ACTIVE=1 jq -nc --arg c "$name $*" --arg d "$PWD" '{cwd:$d,tool_input:{command:$c}}' \
+		| AGENT_GUARD_ACTIVE=1 "$guard"
+	[ "${PIPESTATUS[1]}" = 2 ] && exit 1
+fi
+
+exec "$real" "$@"
