@@ -169,3 +169,15 @@ describe('migrate', () => {
 		await expect(apply(schema(collection('articles')))).resolves.toMatchObject({ changed: true });
 	});
 });
+
+describe('foreign keys', () => {
+	test('are declared but not enforced, so a row may arrive before its parent', async () => {
+		const author = field('author', { type: 'integer', references: { collection: 'authors', field: 'id' } });
+		await apply(schema(collection('articles', [author]), collection('authors')));
+
+		// node:sqlite enforces foreign keys by default; migrate turns that off
+		await db.exec('INSERT INTO articles (id, author) VALUES (1, 42)');
+
+		expect(await db.all('SELECT author FROM articles')).toEqual([{ author: 42 }]);
+	});
+});

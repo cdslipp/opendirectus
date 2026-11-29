@@ -1,9 +1,9 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { SqlDriver } from '../client/driver.js';
 
-/** A fresh in-memory database, set up the way clients run SQLite: `foreign_keys` off. */
+/** A fresh in-memory database with node:sqlite's defaults (foreign keys enforced), as a client would open it. */
 export function createMemoryDriver(): SqlDriver {
-	const database = new DatabaseSync(':memory:', { enableForeignKeyConstraints: false });
+	const database = new DatabaseSync(':memory:');
 
 	return {
 		async exec(sql, params = []) {
