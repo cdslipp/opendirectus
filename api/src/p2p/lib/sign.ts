@@ -8,6 +8,16 @@ const DOMAIN_PREFIX = 'directus/p2p/0:';
  * whitespace, so TypeScript and Rust verifiers hash/sign identical byte sequences.
  */
 export function canonicalJson(value: unknown): string {
+	// Objects with a `toJSON` method (e.g. `Date`) serialize as their `toJSON` result on the wire, so
+	// canonical JSON must hash the same value `JSON.stringify` would emit, not `{}`.
+	if (value !== null && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+		return canonicalJson((value as { toJSON: () => unknown }).toJSON());
+	}
+
+	if (typeof value === 'bigint') {
+		return JSON.stringify(value.toString());
+	}
+
 	if (value === null || typeof value !== 'object') {
 		return JSON.stringify(value);
 	}
