@@ -33,7 +33,6 @@ beforeEach(async () => {
 	await migrate(db, local, await hashSchema(local));
 
 	server = createFakeServer(await hashSchema(local));
-	server.singletons.add('settings');
 	server.write('notes', { id: 'a', title: 'First', done: false, tags: ['x'] });
 	server.write('notes', { id: 'b', title: 'Second', done: true, tags: null });
 	server.write('articles', { id: 1, title: 'Article' });

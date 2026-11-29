@@ -270,7 +270,8 @@ If `hash` matches the stored one, nothing happens. Otherwise `planMigration(stor
 (`create_table`, `add_column`, `recreate_table`, `drop_table`), and they run in one transaction together with the new
 hash. A failure rolls all of it back. Every step deletes its collection's cursor. The report is
 `{ changed, steps, resync }`, where `resync` names each collection with any step other than `drop_table`: it has to redo
-its [initial sync](./LOCAL_FIRST_SYNC.md#rest-get-local-firsttargetchanges). Rows that `add_column` kept are upserted.
+its [initial sync](./LOCAL_FIRST_SYNC.md#initial-sync-get-local-firsttargetrowscollection). Rows that `add_column` kept
+are upserted.
 
 State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starting with `_` is touched.
 

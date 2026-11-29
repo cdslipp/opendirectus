@@ -58,6 +58,14 @@ type ChangesPage = {
 	more: boolean;
 };
 
+/** `data` of `GET /local-first/:target/rows/:collection` */
+type RowsPage = {
+	items: Item[];
+	/** An opaque cursor, to send back as `after` */
+	next: string | null;
+	more: boolean;
+};
+
 export type Sync = Outbox & { pull(): Promise<PullReport> };
 
 /**
@@ -106,13 +114,15 @@ export function createSync(options: SyncOptions): Sync {
 		return ((await response.json()) as { data: T }).data;
 	}
 
+	const targetPath = `/local-first/${encodeURIComponent(target)}`;
+
 	/**
 	 * One request to the change feed, from `since` or for the head `seq` without it. Resolves
 	 * to `null` when the user's permissions changed, after deleting every cursor.
 	 */
 	async function getChanges(localHash: string, since?: number): Promise<ChangesPage | null> {
 		const page = await get<ChangesPage>(
-			`/local-first/${encodeURIComponent(target)}/changes`,
+			`${targetPath}/changes`,
 			since === undefined ? {} : { since: String(since), limit: String(pageSize) },
 		);
 
@@ -133,29 +143,25 @@ export function createSync(options: SyncOptions): Sync {
 	}
 
 	/**
-	 * Read every row of a collection through the items API, keyset-paged on the primary key,
+	 * Read every row of a collection through the rows endpoint, following its cursor,
 	 * then remove the local rows that weren't served and store `head` as the cursor.
 	 */
 	async function initialSync(collection: LocalCollection, head: number): Promise<void> {
 		const { primary } = collection;
+		const path = `${targetPath}/rows/${encodeURIComponent(collection.collection)}`;
 		const served = new Set<string>();
-		let after: Record<string, string> = {};
+		let after: RowsPage['next'] = null;
 
 		for (;;) {
-			const data = await get<Item | Item[]>(`/items/${encodeURIComponent(collection.collection)}`, {
-				fields: '*',
-				sort: primary,
+			const page: RowsPage = await get<RowsPage>(path, {
 				limit: String(pageSize),
-				...after,
+				...(after === null ? {} : { after }),
 			});
-
-			// A singleton is served as one object, with a `null` key while it has no row.
-			const items = [data].flat().filter((item) => item[primary] !== null);
 
 			await transaction(db, async () => {
 				const pending = await pendingKeys(db, collection.collection);
 
-				for (const item of items) {
+				for (const item of page.items) {
 					const key = String(item[primary]);
 
 					if (!pending.has(key)) await upsert(db, collection, item);
@@ -163,9 +169,10 @@ export function createSync(options: SyncOptions): Sync {
 				}
 			});
 
-			if (items.length < pageSize) break;
+			// A page can be short, or empty, because of rows hidden from this user
+			if (!page.more) break;
 
-			after = { [`filter[${primary}][_gt]`]: String(items.at(-1)![primary]) };
+			after = page.next;
 		}
 
 		await transaction(db, async () => {

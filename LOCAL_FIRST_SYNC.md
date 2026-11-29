@@ -5,7 +5,7 @@ writes get back. LOCAL_FIRST_SCHEMA.md decides **which columns exist**. This doc
 when**.
 
 > **Status — 2026-11-29.** Steps 1 and 2 of [Order of work](#order-of-work) are built: `directus_sync_log`, the p2p
-> exporter on it, and `GET /local-first/:target/changes`. The client side is next.
+> exporter on it, and `GET /local-first/:target/changes` and `rows/:collection`. The client side is next.
 
 ## The shape of it
 
@@ -49,8 +49,9 @@ Replaces `directus_p2p_log` (our own migration, not upstream, so it can be renam
 - **What's logged:** every write to a collection that's in _any_ target's projection, i.e. has at least one field with a
   non-empty `sync`. The field flag is the opt-in, so there's no extra env var, and a vanilla instance with no synced
   fields logs nothing.
-- **The index only covers changes, not existing rows.** A client that starts from nothing reads rows through the normal
-  API first (see Initial sync below), so the log never needs a row per existing item and no backfill exists.
+- **The index only covers changes, not existing rows.** A client that starts from nothing reads the rows themselves
+  first (see [Initial sync](#initial-sync-get-local-firsttargetrowscollection) below), so the log never needs a row per
+  existing item and no backfill exists.
 - **Retention:** rows older than `SYNC_LOG_RETENTION` (default 30 days) may be deleted. A client whose cursor is below
   the oldest retained `seq` gets `cursor_expired` and redoes the initial sync.
 - **Known gap (inherited):** the append runs in the action hook, after commit. A crash in between loses that index row.
@@ -104,12 +105,62 @@ from the hash the client stored, the client resyncs every collection in the targ
 schema changes: the client regenerates nothing at runtime. It runs `migrate()` against the schema it was built with, and
 a mismatch means the app itself needs an update.
 
-**Initial sync** needs no new API:
+**Existence leak, accepted:** a `delete` for a row the user never saw tells them that some key changed. Keys are usually
+UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary keys), don't sync it.
+
+## Initial sync: `GET /local-first/:target/rows/:collection`
+
+The change feed starts at a cursor, so existing rows are read separately:
 
 1. `GET /local-first/app/changes` with no `since` returns no changes, just `next`, the current head `seq` (call it S).
-2. Page every collection in the target through the standard `GET /items/:collection?fields=*&sort=<pk>&limit=…`,
-   keyset-paged on the primary key, under the user's normal permissions.
+2. Page every collection in the target through the rows endpoint, passing `next` back as `after` until `more` is
+   `false`.
 3. Pull changes since S.
+
+```
+GET /local-first/app/rows/articles?after=<cursor>&limit=500
+```
+
+```jsonc
+{
+	"data": {
+		"items": [{ "id": "…", "title": "…" }], // the scanned rows the user may read
+		"next": "q83v…", // opaque cursor, or null when nothing was scanned
+		"more": true, // true: call again with after=next
+	},
+}
+```
+
+- `after` (optional): the `next` of the last page, unchanged. Anything that isn't a cursor the server issued for this
+  target and collection is an `INVALID_QUERY` error (400).
+- `limit` (optional): keys scanned per page, with the same default and cap as `changes`.
+- A collection that isn't in the target's projection is an `INVALID_QUERY` error (400), so this reads nothing that isn't
+  synced.
+
+How the server builds a page:
+
+1. A user with no read permission on the collection gets `{ "items": [], "next": null, "more": false }`, and nothing is
+   scanned. Admins pass.
+2. Select up to `limit` primary keys from the table, `WHERE pk > <the key in after> ORDER BY pk`, directly with knex.
+3. Read those keys with `ItemsService(…).readMany(keys, { fields: ['*'] })` under the user's accountability. Rows they
+   may not read are left out.
+4. Keep the projected fields, with `null` for one the user can't read, as `changes` does.
+
+`next` and `more` describe the keys **scanned**, not the items returned: a page can hold fewer than `limit` items, even
+none, and paging still moves forward. A singleton needs nothing special: its table holds one row or none.
+
+**The cursor is opaque** because the last key scanned can belong to a row the user can't read. It's that key, encrypted
+and authenticated with AES-256-GCM under a key derived from the instance's `SECRET`, as base64url of IV, ciphertext and
+tag. The target and collection are authenticated with it, and the key is padded, so the cursor's length doesn't hint at
+it. Clients only send it back. Every instance behind a load balancer needs the same `SECRET`; after it changes, an old
+cursor is a 400, and the next pull starts that collection again.
+
+Why not `GET /items/:collection`:
+
+- **Keyset paging** needs `filter[<pk>][_gt]`, and Directus refuses `_gt` on a uuid field (400 `INVALID_QUERY`). The
+  database compares keys of every type.
+- **Offset paging** is unsafe: a row deleted while paging shifts the later pages, and an unchanged row is skipped. No
+  change is logged for it, so the client never gets it.
 
 A write that lands during step 2 has `seq > S`, so step 3 delivers it, and applying it twice is harmless. That's the
 same ordering argument as the `P2PServer` snapshot fix: read the cursor, _then_ the rows. Existing rows need no backfill
@@ -117,9 +168,6 @@ into the log, and retention can delete old log rows freely.
 
 After paging a collection, the client also removes the local rows step 2 didn't return. A resync keeps old rows, and one
 that was deleted or hidden before S would otherwise never leave the device.
-
-**Existence leak, accepted:** a `delete` for a row the user never saw tells them that some key changed. Keys are usually
-UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary keys), don't sync it.
 
 ## p2p: `directus/p2p/0` on the same index
 
@@ -192,7 +240,8 @@ await sync.pull(); // loop GET …/changes until more = false; upsert / delete r
    signature), log every synced collection, and sign p2p deltas at serve time. P2P tests keep passing.
    (`api/src/local-first/{log,hooks}.ts`, migration `20261129A-add-sync-log`.)
 2. ✅ `GET /local-first/:target/changes` with `permissions_hash`/`schema_hash`, plus tests for: a revoked row arriving
-   as a delete, an unreadable field arriving as `null`, one entry per key, paging. (`api/src/local-first/changes.ts`,
+   as a delete, an unreadable field arriving as `null`, one entry per key, paging, and
+   `GET /local-first/:target/rows/:collection` for the initial sync. (`api/src/local-first/{changes,rows}.ts`,
    `api/src/controllers/local-first.ts`.)
 3. Client `createSync().pull()` against the endpoint, tested end to end with node:sqlite and a real API.
 4. ✅ Outbox and flusher.
