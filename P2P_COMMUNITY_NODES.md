@@ -151,6 +151,7 @@ must never block the machine's normal use.
   only from the primary? (The signatures make relaying safe; it's a question of freshness and bandwidth.)
 - How do web apps discover which nodes, or which gateway, are healthy during an outage when the primary that would
   normally tell them is down? A signed, cached node list is one answer.
-- Schema changes: how does a node learn about a new collection or field it should replicate? Probably a signed manifest
-  in the dataset, with unknown fields ignored.
+- ~~Schema changes: how does a node learn about a new collection or field it should replicate?~~ Answered by
+  [LOCAL_FIRST_SCHEMA.md](./LOCAL_FIRST_SCHEMA.md): fields opt in with `directus_fields.sync`, and the signed manifest
+  carries the projected schema. Nodes ignore fields they don't know.
 - Update channel for the Tauri app (the Tauri updater), and version skew between node and primary protocol versions.
