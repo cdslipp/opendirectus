@@ -1,0 +1,159 @@
+# Local-first sync: one change index, two transports
+
+How rows reach the local SQLite databases that [LOCAL_FIRST_SCHEMA.md](./LOCAL_FIRST_SCHEMA.md) defines, and how local
+writes get back. LOCAL_FIRST_SCHEMA.md decides **which columns exist**. This doc decides **which rows arrive, and
+when**.
+
+> **Status — 2026-11-29.** Spec. The PWA side (REST) is new. The p2p side reworks the existing `directus/p2p/0` exporter
+> ([P2P_PROTOCOL.md](./P2P_PROTOCOL.md)).
+
+## The shape of it
+
+```
+                 every write to a synced collection
+                                │  (items.create / update / delete action hooks)
+                                ▼
+                    directus_sync_log  (seq, collection, key, action)        ← a change INDEX, not data
+                       │                                     │
+       GET /local-first/:target/changes?since=N    directus/p2p/0 sync{since_seq}
+       re-read rows under the USER's permissions    read rows (public tier), sign at serve time
+                       │                                     │
+                 SvelteKit app / PWA                Tauri admin app (community node)
+                 OPFS SQLite, target "app"          native SQLite, target "admin"
+```
+
+Three rules make this simple and safe:
+
+1. **The log is an index of what changed, never a copy of the data.** A row holds `seq`, `collection`, `key` and
+   `action`, nothing else. The current value is read when it's served. A log can't leak a field, there's no payload to
+   strip, and storage stays small.
+2. **Rows are always read through `ItemsService`.** On REST that's under the requesting user's accountability, the same
+   pattern Directus' WebSocket subscriptions use (`getPayload` re-fetches under the client's permissions). On p2p it's
+   `accountability: null` for public collections. Either way values are API-shaped (booleans, CSV arrays, ISO dates), so
+   the PWA and the Tauri node store identical values.
+3. **State, not history.** A client asking for changes since `N` gets the _current_ state of every key that changed
+   after `N`, once per key. Replicas converge without replaying every intermediate write.
+
+## The change index: `directus_sync_log`
+
+Replaces `directus_p2p_log` (our own migration, not upstream, so it can be renamed before anything ships).
+
+| Column       | Type                 | Note                                       |
+| ------------ | -------------------- | ------------------------------------------ |
+| `seq`        | big increments (PK)  | global, monotonic; every cursor is a `seq` |
+| `collection` | string               |                                            |
+| `item_key`   | string               | primary key as a string                    |
+| `action`     | `upsert` \| `delete` | create and update are both `upsert`        |
+| `timestamp`  | timestamp            | for retention, not for ordering            |
+
+- **What's logged:** every write to a collection that's in _any_ target's projection, i.e. has at least one field with a
+  non-empty `sync`. The field flag is the opt-in, so there's no extra env var, and a vanilla instance with no synced
+  fields logs nothing.
+- **The index only covers changes, not existing rows.** A client that starts from nothing reads rows through the normal
+  API first (see Initial sync below), so the log never needs a row per existing item and no backfill exists.
+- **Retention:** rows older than `SYNC_LOG_RETENTION` (default 30 days) may be deleted. A client whose cursor is below
+  the oldest retained `seq` gets `cursor_expired` and redoes the initial sync.
+- **Known gap (inherited):** the append runs in the action hook, after commit. A crash in between loses that index row.
+  The fix is the same as before: write it inside the item transaction, or a manifest `epoch` that forces a resync.
+  Accepted for v1.
+
+## REST: `GET /local-first/:target/changes`
+
+For the `app` target and any other client with a Directus token. Authenticated like every other endpoint.
+
+```
+GET /local-first/app/changes?since=1200&limit=500
+```
+
+```jsonc
+{
+	"data": {
+		"schema_hash": "4987d0c9…", // the target's current LocalSchema hash
+		"permissions_hash": "a1b2…", // hash of this user's read permissions on the target's collections
+		"changes": [
+			{ "seq": 1201, "collection": "articles", "key": "…", "action": "upsert", "item": { "id": "…", "title": "…" } },
+			{ "seq": 1204, "collection": "articles", "key": "…", "action": "delete", "item": null },
+		],
+		"next": 1204, // cursor to send next time
+		"more": false, // true: call again with since=next
+	},
+}
+```
+
+How the server builds a page:
+
+1. Read log rows with `seq > since` for the target's collections, ordered by `seq`. Keep the highest `seq` per key (rule
+   3), and stop after `limit` keys.
+2. Group upserts by collection. Read them with `ItemsService(collection, { accountability: req.accountability })`
+   `.readMany(keys, { fields: ['*'] })`. `*` returns only the fields the user may read, so the projection is applied to
+   what comes back, never requested field by field (an unreadable field would make Directus refuse the request).
+3. A key the user can't read comes back missing. **Report it as a `delete`.** When a user loses access to a row, it
+   leaves their device on the next pull, so revocation works on data already synced.
+4. A projected field the user can't read is sent as `null`.
+
+`permissions_hash` covers the other kind of revocation: a policy change that hides rows nobody wrote to. When it differs
+from the hash the client stored, the client resyncs every collection in the target. `schema_hash` works the same way for
+schema changes: the client regenerates nothing at runtime. It runs `migrate()` against the schema it was built with, and
+a mismatch means the app itself needs an update.
+
+**Initial sync** needs no new API:
+
+1. `GET /local-first/app/changes` with no `since` returns no changes, just `next`, the current head `seq` (call it S).
+2. Page every collection in the target through the standard `GET /items/:collection?fields=*&sort=<pk>&limit=…`,
+   keyset-paged on the primary key, under the user's normal permissions.
+3. Pull changes since S.
+
+A write that lands during step 2 has `seq > S`, so step 3 delivers it, and applying it twice is harmless. That's the
+same ordering argument as the `P2PServer` snapshot fix: read the cursor, _then_ the rows. Existing rows need no backfill
+into the log, and retention can delete old log rows freely.
+
+**Existence leak, accepted:** a `delete` for a row the user never saw tells them that some key changed. Keys are usually
+UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary keys), don't sync it.
+
+## p2p: `directus/p2p/0` on the same index
+
+The exporter keeps its wire format ([P2P_PROTOCOL.md](./P2P_PROTOCOL.md)) and swaps its storage:
+
+- `latest_seq`, cursor catch-up and live deltas come from `directus_sync_log`, filtered to the exported collections
+  (`P2P_PUBLIC_COLLECTIONS` ∩ target `P2P_SYNC_TARGET`).
+- Each `delta` is **signed when it's sent**, over the current item. Signatures no longer need storing, and an instance
+  without iroh still keeps the index for REST clients. A node that relays a delta relays its signature, so relaying
+  stays safe.
+- Catch-up sends current state per key (rule 3), the same as REST.
+- The snapshot/subscribe ordering fixed in `P2PServer` (subscribe and buffer, read `latestSeq`, _then_ read rows)
+  carries over unchanged.
+
+## Client: `@directus/local-first` sync
+
+The client side lives in the package next to `migrate()`, behind the same `SqlDriver`:
+
+```ts
+const db: SqlDriver = /* sqlite-wasm (OPFS) in the browser, tauri-plugin-sql, node:sqlite */;
+await migrate(db, schema, hash); // from the generated schema.json
+
+const sync = createSync({ db, schema, url: PUBLIC_DIRECTUS_URL, token: () => auth.token });
+await sync.pull(); // loop GET …/changes until more = false; upsert / delete rows; store cursor in _meta
+```
+
+- **Pull** applies a page in one transaction: upsert rows (`INSERT … ON CONFLICT DO UPDATE`), delete rows, then store
+  `cursor` in `_meta`. A crash mid-page replays the page, which is harmless because changes are idempotent.
+- **When to pull:** on start, on `visibilitychange`/`online`, and on an interval. A WebSocket "nudge" (`{ target, seq }`
+  on the existing Directus WebSocket) can replace the interval later, without changing the pull itself.
+- **Writes (outbox):** a local write updates the row and appends to `_outbox` in one transaction. A flusher replays the
+  outbox through the normal REST API (`POST/PATCH/DELETE /items/…`), so Directus validation, permissions and hooks run
+  exactly as for any client. On success the entry is removed, and the next pull brings the server's version back. On a
+  permanent failure (403, validation) the entry is marked failed and kept for the app to show. The row is re-pulled so
+  the local copy matches the server again.
+- **Conflicts:** the server's last write wins, which is Directus' own behaviour for concurrent REST clients. The outbox
+  replays writes in order, and a field the server dropped since the write was queued is removed before replay and
+  reported. Field-level merge (CRDT) belongs to the signed-write tier in P2P_TRUST_LAYER.md, not here.
+
+## Order of work
+
+1. Rename `directus_p2p_log` → `directus_sync_log`, slim it to an index (`upsert`/`delete`, no payload, no signature),
+   log every synced collection, and sign p2p deltas at serve time. P2P tests keep passing.
+2. `GET /local-first/:target/changes` with `permissions_hash`/`schema_hash`, plus tests for: a revoked row arriving as a
+   delete, an unreadable field arriving as `null`, one entry per key, paging.
+3. Client `createSync().pull()` against the endpoint, tested end to end with node:sqlite and a real API.
+4. Outbox and flusher.
+5. Later: WebSocket nudge, log retention and `cursor_expired`, compacting superseded rows.
