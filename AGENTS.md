@@ -28,6 +28,17 @@ scripts/herdr-task.sh fix/<name> --kind opencode -- "<task>"   # same, plus a wo
 scripts/worktree.sh merge fix/<name>        # coordinator: merge into camVersion
 ```
 
+### Local-first and p2p specs
+
+The fork's own design lives in root-level docs; read the relevant one before changing that area:
+
+- [LOCAL_FIRST_SCHEMA.md](LOCAL_FIRST_SCHEMA.md): `directus_fields.sync` and the generated client schemas
+  (`packages/local-first`)
+- [LOCAL_FIRST_SYNC.md](LOCAL_FIRST_SYNC.md): the change index, `/local-first/:target/{changes,rows}`, client pull and
+  outbox. End-to-end check: `pnpm --filter @directus/local-first run e2e`
+- [IROH_P2P.md](IROH_P2P.md), [P2P_PROTOCOL.md](P2P_PROTOCOL.md), [P2P_COMMUNITY_NODES.md](P2P_COMMUNITY_NODES.md),
+  [P2P_TRUST_LAYER.md](P2P_TRUST_LAYER.md), [AUTH_NATIVE.md](AUTH_NATIVE.md): transport, tiers and trust
+
 ## Requirements
 
 - Node.js 24
