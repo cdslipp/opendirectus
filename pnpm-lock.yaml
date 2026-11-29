@@ -2408,6 +2408,30 @@ importers:
         specifier: 'catalog:'
         version: 3.2.4(@types/node@24.13.5)(@vitest/ui@3.2.4)(happy-dom@20.8.9)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.32.0)(sass-embedded@1.93.3)(sass@1.93.3)(terser@5.44.0)(tsx@4.20.6)(yaml@2.8.1)
 
+  packages/local-first:
+    devDependencies:
+      '@directus/tsconfig':
+        specifier: 'catalog:'
+        version: 4.0.0
+      '@directus/types':
+        specifier: workspace:*
+        version: link:../types
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.13.5
+      '@vitest/coverage-v8':
+        specifier: 'catalog:'
+        version: 3.2.4(vitest@3.2.4)
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.15.11(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)(typescript@5.9.3)(vue-tsc@3.1.3(typescript@5.9.3))
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 3.2.4(@types/node@24.13.5)(@vitest/ui@3.2.4)(happy-dom@20.8.9)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.32.0)(sass-embedded@1.93.3)(sass@1.93.3)(terser@5.44.0)(tsx@4.20.6)(yaml@2.8.1)
+
   packages/memory:
     dependencies:
       '@directus/errors':
@@ -19009,7 +19033,7 @@ snapshots:
     dependencies:
       '@pnpm/types': 1000.9.0
       is-subdir: 1.2.0
-      tinyglobby: 0.2.15
+      tinyglobby: 0.2.16
 
   '@pnpm/package-is-installable@1000.0.15(@pnpm/logger@1001.0.1)':
     dependencies:
@@ -19629,7 +19653,7 @@ snapshots:
 
   '@rolldown/binding-wasm32-wasi@1.0.0-beta.45(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)':
     dependencies:
-      '@napi-rs/wasm-runtime': 1.1.3(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)
+      '@napi-rs/wasm-runtime': 1.1.4(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -20347,7 +20371,7 @@ snapshots:
     dependencies:
       '@types/http-cache-semantics': 4.0.4
       '@types/keyv': 3.1.4
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
       '@types/responselike': 1.0.3
 
   '@types/caseless@0.12.5': {}
@@ -20418,7 +20442,7 @@ snapshots:
 
   '@types/fs-extra@9.0.13':
     dependencies:
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
 
   '@types/geojson@7946.0.16': {}
 
@@ -20458,7 +20482,7 @@ snapshots:
 
   '@types/keyv@3.1.4':
     dependencies:
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
 
   '@types/linkify-it@5.0.0': {}
 
@@ -20472,7 +20496,7 @@ snapshots:
 
   '@types/mailparser@3.4.6':
     dependencies:
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
       iconv-lite: 0.6.3
 
   '@types/mapbox-gl@3.4.1':
@@ -20555,7 +20579,7 @@ snapshots:
   '@types/request@2.48.13':
     dependencies:
       '@types/caseless': 0.12.5
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
       '@types/tough-cookie': 4.0.5
       form-data: 2.5.5
 
@@ -20563,7 +20587,7 @@ snapshots:
 
   '@types/responselike@1.0.3':
     dependencies:
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
 
   '@types/sanitize-html@2.16.0':
     dependencies:
@@ -20590,7 +20614,7 @@ snapshots:
 
   '@types/smtp-server@3.5.12':
     dependencies:
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
       '@types/nodemailer': 7.0.3
     transitivePeerDependencies:
       - aws-crt
@@ -20612,7 +20636,7 @@ snapshots:
     dependencies:
       '@types/cookiejar': 2.1.5
       '@types/methods': 1.1.4
-      '@types/node': 24.9.1
+      '@types/node': 24.13.5
       form-data: 4.0.5
 
   '@types/supertest@6.0.2':
@@ -25408,7 +25432,7 @@ snapshots:
       proc-log: 5.0.0
       semver: 7.7.3
       tar: 7.5.13
-      tinyglobby: 0.2.15
+      tinyglobby: 0.2.16
       which: 5.0.0
     transitivePeerDependencies:
       - supports-color
@@ -28314,7 +28338,7 @@ snapshots:
       rolldown-plugin-dts: 0.17.8(rolldown@1.0.0-beta.45(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0))(typescript@5.9.3)(vue-tsc@3.1.3(typescript@5.9.3))
       semver: 7.7.3
       tinyexec: 1.1.1
-      tinyglobby: 0.2.15
+      tinyglobby: 0.2.16
       tree-kill: 1.2.2
       unconfig: 7.3.3
       unrun: 0.2.1(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)
