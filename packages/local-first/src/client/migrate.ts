@@ -7,7 +7,7 @@ export type MigrationReport = {
 	/** `false` when the database already had this hash */
 	changed: boolean;
 	steps: MigrationStep[];
-	/** Collections that were created or recreated, so they have no cursor and sync from the start */
+	/** Collections that were created or changed: their cursor was reset, so they need an initial sync */
 	resync: string[];
 };
 
@@ -38,11 +38,10 @@ export async function migrate(db: SqlDriver, schema: LocalSchema, hash: string):
 		await writeMeta(db, 'schema_hash', hash);
 	});
 
-	const resync = steps
-		.filter((step) => step.kind === 'create_table' || step.kind === 'recreate_table')
-		.map((step) => step.collection);
+	// A collection has one step per added column, so name each only once.
+	const resync = new Set(steps.filter((step) => step.kind !== 'drop_table').map((step) => step.collection));
 
-	return { changed: true, steps, resync };
+	return { changed: true, steps, resync: [...resync] };
 }
 
 async function applyStep(db: SqlDriver, schema: LocalSchema, step: MigrationStep): Promise<void> {
@@ -51,6 +50,9 @@ async function applyStep(db: SqlDriver, schema: LocalSchema, step: MigrationStep
 		throw new Error(`Collection "${step.collection}" is invalid: table names starting with "_" are reserved`);
 	}
 
+	// After any step the local rows no longer match the server's, so the cursor no longer holds.
+	await db.exec('DELETE FROM "_meta" WHERE key = ?', [`cursor:${step.collection}`]);
+
 	const table = quoteIdentifier(step.collection);
 
 	if (step.kind === 'add_column') {
@@ -58,9 +60,6 @@ async function applyStep(db: SqlDriver, schema: LocalSchema, step: MigrationStep
 		await db.exec(`ALTER TABLE ${table} ADD COLUMN ${emitColumn(field)}`);
 		return;
 	}
-
-	// Every other step empties or removes the table, so its cursor no longer holds.
-	await db.exec('DELETE FROM "_meta" WHERE key = ?', [`cursor:${step.collection}`]);
 
 	if (step.kind !== 'create_table') {
 		await db.exec(`DROP TABLE IF EXISTS ${table}`);

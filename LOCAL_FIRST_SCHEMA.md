@@ -260,22 +260,24 @@ interface SqlDriver {
 }
 ```
 
-Every call must run on the same connection, so that the transaction covers them all, and `foreign_keys` must be off.
-`migrate` owns the projected tables, so don't also apply `schema.sql` to the same database: a table that already exists
-is left as it is.
+Every call must run on the same connection, so that the transaction covers them all, and `foreign_keys` must be off. In
+Tauri, wrap a single dedicated connection with `foreign_keys` off. Do not apply `schema.sql` by hand before `migrate`,
+because a table that already exists is left as it is. Run `migrate` from one place, and in the browser hold a
+`navigator.locks` lock around it.
 
 If `hash` matches the stored one, nothing happens. Otherwise `planMigration(stored, schema)` lists the steps
 (`create_table`, `add_column`, `recreate_table`, `drop_table`), and they run in one transaction together with the new
-hash. A failure rolls all of it back. The report is `{ changed, steps, resync }`, where `resync` names the created and
-recreated collections, which have to sync from cursor 0.
+hash. A failure rolls all of it back. Every step deletes its collection's cursor. The report is
+`{ changed, steps, resync }`, where `resync` names each collection with any step other than `drop_table`: it has to redo
+its [initial sync](./LOCAL_FIRST_SYNC.md#rest-get-local-firsttargetchanges). Rows that `add_column` kept are upserted.
 
 State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starting with `_` is touched.
 
-| Key                   | Value                                                                        |
-| --------------------- | ---------------------------------------------------------------------------- |
-| `schema_hash`         | hash of the applied schema                                                   |
-| `schema`              | the applied `LocalSchema` as JSON                                            |
-| `cursor:<collection>` | the collection's sync cursor, deleted when its table is recreated or dropped |
+| Key                   | Value                                                              |
+| --------------------- | ------------------------------------------------------------------ |
+| `schema_hash`         | hash of the applied schema                                         |
+| `schema`              | the applied `LocalSchema` as JSON                                  |
+| `cursor:<collection>` | the collection's sync cursor, deleted by any migration step for it |
 
 ## Known gaps (accepted for v1)
 

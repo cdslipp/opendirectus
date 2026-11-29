@@ -73,7 +73,7 @@ describe('migrate', () => {
 		expect(await rows('articles')).toEqual([{ id: 1, title: 'Hello' }]);
 	});
 
-	test('keeps rows and cursors through an additive change', async () => {
+	test('keeps rows through an additive change and resets the cursor of that collection', async () => {
 		await install();
 
 		const next = schema(
@@ -89,9 +89,10 @@ describe('migrate', () => {
 		const report = await apply(next);
 
 		expect(report.steps.map((step) => step.kind)).toEqual(['add_column', 'add_column', 'add_column']);
-		expect(report.resync).toEqual([]);
+		expect(report.resync).toEqual(['articles']);
 		expect(await rows('articles')).toEqual([{ id: 1, title: 'Hello', body: null, status: 'draft', author: null }]);
-		expect(await meta()).toMatchObject({ 'cursor:articles': '7', schema_hash: await hashSchema(next) });
+		expect(await meta()).not.toHaveProperty(['cursor:articles']);
+		expect(await meta()).toMatchObject({ 'cursor:authors': '3', schema_hash: await hashSchema(next) });
 	});
 
 	test('drops the rows and resets the cursor of a recreated table only', async () => {
