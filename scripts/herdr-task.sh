@@ -48,7 +48,7 @@ case $kind in
 	claude | opencode) ;;
 	agy | codex)
 		guarded=0
-		echo "herdr-task: note - $kind runs without the .claude/hooks guards, so it must not commit" >&2
+		echo "herdr-task: note - $kind gets only the PATH shim guards, not the edit guards, so it must not commit" >&2
 		;;
 	*) die "--kind must be claude, opencode, agy or codex" ;;
 esac
@@ -103,11 +103,16 @@ opened=$(herdr worktree open --cwd "$main_checkout" --path "$dir" --label "$name
 pane=$(jq -r '.result.root_pane.pane_id' <<<"$opened")
 [ -n "$pane" ] && [ "$pane" != null ] || die "herdr worktree open gave no root pane: $opened"
 
-if [ -n "$opencode_config" ]; then
-	herdr pane run "$pane" "export OPENCODE_CONFIG_CONTENT='$opencode_config'" >/dev/null
-	herdr pane wait-output "$pane" --match OPENCODE_CONFIG_CONTENT --timeout 10000 >/dev/null
-	sleep 1 # let the shell return to its prompt; agent start needs an idle prompt
-fi
+# Pane environment, set before the agent starts so it inherits it:
+# - scripts/agent-bin first on PATH: git/npm/yarn/bun/pnpm shims that run guard-bash.sh,
+#   the only guard OpenCode 2.x, Codex and agy honour (OpenCode 2.x plugins cannot
+#   intercept tool calls).
+# - OPENCODE_CONFIG_CONTENT picks the OpenCode model (see opencode_model above).
+pane_env="export PATH='$dir/scripts/agent-bin':\"\$PATH\""
+[ -n "$opencode_config" ] && pane_env="$pane_env OPENCODE_CONFIG_CONTENT='$opencode_config'"
+herdr pane run "$pane" "$pane_env; echo pane-env-\$((40 + 2))" >/dev/null # match output, not the typed line
+herdr pane wait-output "$pane" --match pane-env-42 --timeout 10000 >/dev/null
+sleep 1 # let the shell return to its prompt; agent start needs an idle prompt
 
 herdr agent start "$name" --kind "$kind" --pane "$pane" --timeout 60000 -- "${agent_args[@]}" >/dev/null
 
