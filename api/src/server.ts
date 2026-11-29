@@ -16,6 +16,7 @@ import { destroyBus } from './bus/index.js';
 import getDatabase from './database/index.js';
 import emitter from './emitter.js';
 import { destroyEndpoint } from './iroh/index.js';
+import { registerSyncLogHooks } from './local-first/hooks.js';
 import { useLogger } from './logger/index.js';
 import { startP2P, stopP2P } from './p2p/index.js';
 import { terminateAllBufferedCounters } from './telemetry/counter/use-buffered-counter.js';
@@ -112,6 +113,7 @@ export async function createServer(): Promise<http.Server> {
 		startWebSocketHandlers();
 	}
 
+	registerSyncLogHooks();
 	await startP2P();
 
 	const terminusOptions: TerminusOptions = {

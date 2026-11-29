@@ -281,9 +281,9 @@ State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starti
 
 ## Known gaps (accepted for v1)
 
-- **The p2p log is written after commit, outside the item transaction.** If the process dies between a DB commit and the
-  `directus_p2p_log` append, that change is never replicated. Recovery is a full resync. A later fix is a manifest
-  `epoch` that a node compares to trigger one, or appending the log row inside the write transaction.
+- **The change index is written after commit, outside the item transaction.** If the process dies between a DB commit
+  and the `directus_sync_log` append, that change is never replicated. Recovery is a full resync. A later fix is a
+  manifest `epoch` that a node compares to trigger one, or appending the log row inside the write transaction.
 - **Snapshots are one frame** (64 MiB cap). A large collection needs a chunked snapshot. That's a protocol change, owned
   by P2P_PROTOCOL.md.
 - **`/schema/snapshot` needs an admin token.** That's fine for CI. A runtime "is my schema current?" check from the PWA

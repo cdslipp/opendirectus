@@ -3,7 +3,8 @@ import type { LocalSchema } from '@directus/local-first';
 export const DEFAULT_P2P_ALPN = 'directus/p2p/0';
 export const P2P_PROTOCOL_VERSION = 1;
 
-export type P2PAction = 'create' | 'update' | 'delete';
+/** Create and update are both `upsert`: a delta carries an item's current state. */
+export type P2PAction = 'upsert' | 'delete';
 
 export interface P2PAuth {
 	alg: 'ed25519';

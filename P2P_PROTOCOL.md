@@ -94,30 +94,36 @@ Client requests sync for each collection it wants to replicate:
      ```
   2. Server sends `{ "type": "caught_up", "collection": "articles", "seq": 42 }`.
 - If `since_seq > 0` (cursor catch-up after sleep/restart):
-  1. Server streams all `directus_p2p_log` entries for `collection` with `seq > since_seq` in ascending `seq` order:
+  1. Server sends one `delta` per key of `collection` that changed after `since_seq`, carrying the key's **current
+     state** and its highest `seq`, in ascending `seq` order (state, not history; the change index is
+     `directus_sync_log`, see [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md)):
      ```json
      {
      	"type": "delta",
      	"seq": 43,
      	"collection": "articles",
-     	"action": "update",
+     	"action": "upsert",
      	"key": "1",
      	"item": { "id": "1", "title": "Updated" },
      	"timestamp": "2026-11-26T22:05:00.000Z",
      	"auth": { "alg": "ed25519", "issuer": "...", "sig": "..." }
      }
      ```
-     For `action: "delete"`, `item` is `null`.
+     `action` is `upsert` (create and update alike: insert or replace the row with `item`) or `delete` (`item` is
+     `null`). An item that is gone or no longer readable when the delta is served is sent as a `delete`.
   2. Server sends `{ "type": "caught_up", "collection": "articles", "seq": 43 }`.
 - **Live tail**: After `caught_up`, the connection remains subscribed to `collection` and receives new signed `delta`
-  frames as writes happen on Directus.
+  frames as writes happen on Directus. A delta may also arrive just after `caught_up` for a write made during catch-up;
+  deltas are idempotent, so a node applies every delta it receives and keeps the highest `seq` as its cursor.
+- Deltas are built and **signed when they're sent**, over the item as it is then; nothing signed is stored. `timestamp`
+  is when the change was logged.
 
 ### Item shape
 
 Snapshot `items` and delta `item`s carry **only the projected fields** of `manifest.schema` (the primary key plus the
 fields synced to the target), with values shaped as the Directus REST API returns them. A receiver MUST ignore fields it
-doesn't know, so a field added on the server never breaks an older node. (Deltas logged before a field was added or
-removed keep the shape they were logged with.)
+doesn't know, so a field added on the server never breaks an older node. Items are read when they're served, so they
+always have the current schema's shape.
 
 ### 3. Errors
 

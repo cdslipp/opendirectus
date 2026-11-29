@@ -4,8 +4,8 @@ How rows reach the local SQLite databases that [LOCAL_FIRST_SCHEMA.md](./LOCAL_F
 writes get back. LOCAL_FIRST_SCHEMA.md decides **which columns exist**. This doc decides **which rows arrive, and
 when**.
 
-> **Status — 2026-11-29.** Spec. The PWA side (REST) is new. The p2p side reworks the existing `directus/p2p/0` exporter
-> ([P2P_PROTOCOL.md](./P2P_PROTOCOL.md)).
+> **Status — 2026-11-29.** Steps 1 and 2 of [Order of work](#order-of-work) are built: `directus_sync_log`, the p2p
+> exporter on it, and `GET /local-first/:target/changes`. The client side is next.
 
 ## The shape of it
 
@@ -80,6 +80,14 @@ GET /local-first/app/changes?since=1200&limit=500
 }
 ```
 
+- `since` (optional, integer ≥ 0): the cursor from the last page's `next`. Without it, see Initial sync below.
+- `limit` (optional, integer ≥ 1): keys per page, default 500, capped at 1000.
+- `next` is the last change's `seq`, or `since` unchanged when nothing changed.
+- `permissions_hash` is the hex SHA-256 of the canonical JSON of the user's read permissions on the target's
+  collections, or the constant `"admin"` for an admin.
+- A target that doesn't match `TARGET_PATTERN` (`^[a-z][a-z0-9_-]{0,31}$`) is a 400. A valid target that no field syncs
+  to has no collections: no changes, and the `schema_hash` of an empty schema.
+
 How the server builds a page:
 
 1. Read log rows with `seq > since` for the target's collections, ordered by `seq`. Keep the highest `seq` per key (rule
@@ -150,10 +158,12 @@ await sync.pull(); // loop GET …/changes until more = false; upsert / delete r
 
 ## Order of work
 
-1. Rename `directus_p2p_log` → `directus_sync_log`, slim it to an index (`upsert`/`delete`, no payload, no signature),
-   log every synced collection, and sign p2p deltas at serve time. P2P tests keep passing.
-2. `GET /local-first/:target/changes` with `permissions_hash`/`schema_hash`, plus tests for: a revoked row arriving as a
-   delete, an unreadable field arriving as `null`, one entry per key, paging.
+1. ✅ Rename `directus_p2p_log` → `directus_sync_log`, slim it to an index (`upsert`/`delete`, no payload, no
+   signature), log every synced collection, and sign p2p deltas at serve time. P2P tests keep passing.
+   (`api/src/local-first/{log,hooks}.ts`, migration `20261129A-add-sync-log`.)
+2. ✅ `GET /local-first/:target/changes` with `permissions_hash`/`schema_hash`, plus tests for: a revoked row arriving
+   as a delete, an unreadable field arriving as `null`, one entry per key, paging. (`api/src/local-first/changes.ts`,
+   `api/src/controllers/local-first.ts`.)
 3. Client `createSync().pull()` against the endpoint, tested end to end with node:sqlite and a real API.
 4. Outbox and flusher.
 5. Later: WebSocket nudge, log retention and `cursor_expired`, compacting superseded rows.

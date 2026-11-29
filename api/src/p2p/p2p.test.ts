@@ -3,10 +3,10 @@ import type { Snapshot, SnapshotField } from '@directus/types';
 import { Endpoint, EndpointAddr, RelayMode, SecretKey } from '@number0/iroh';
 import knex, { type Knex } from 'knex';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { down, up } from '../database/migrations/20261126B-add-p2p-log.js';
+import { down, up } from '../database/migrations/20261129A-add-sync-log.js';
 import { IrohRouter } from '../iroh/lib/router.js';
+import { SyncLog, type SyncLogEntry } from '../local-first/log.js';
 import { readFrame, writeFrame } from './lib/framing.js';
-import { P2PLogStore } from './lib/log.js';
 import { buildProjection, type P2PProjection } from './lib/projection.js';
 import { type P2PCollectionProvider, P2PServer } from './lib/server.js';
 import { canonicalJson, signPayload, verifyPayload } from './lib/sign.js';
@@ -97,10 +97,10 @@ const schemaSnapshot = {
 	relations: [],
 } as Snapshot;
 
-describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
+describe('P2PServer over the sync log and real iroh QUIC', () => {
 	let db: Knex;
 	let rootKey: SecretKey;
-	let log: P2PLogStore;
+	let log: SyncLog;
 	let serverEndpoint: Endpoint;
 	let clientEndpoint: Endpoint;
 	let router: IrohRouter;
@@ -131,7 +131,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		projection = await buildProjection(schemaSnapshot, 'admin', ['articles', 'drafts', 'directus_users']);
 
 		rootKey = SecretKey.generate();
-		log = new P2PLogStore(db, rootKey);
+		log = new SyncLog(db);
 
 		provider = {
 			async getExport() {
@@ -142,6 +142,10 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 			async readAll(collection) {
 				const fields = projection.fields.get(collection) ?? [];
 				return (await db(collection).select(fields).orderBy('id', 'asc')) as Record<string, unknown>[];
+			},
+			async readOne(collection, key) {
+				const fields = projection.fields.get(collection) ?? [];
+				return ((await db(collection).select(fields).where({ id: key }).first()) as Record<string, unknown>) ?? null;
 			},
 		};
 
@@ -191,6 +195,31 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		});
 
 		return { promise, resolve, reject };
+	}
+
+	/** Write an article (or delete it with `null`) and log the change, like the sync log hooks do. */
+	async function write(key: string, title: string | null): Promise<SyncLogEntry> {
+		if (title === null) {
+			await db('articles').where({ id: key }).delete();
+			return log.append('articles', key, 'delete');
+		}
+
+		await db('articles').insert({ id: key, title, secret: 'hidden' }).onConflict('id').merge();
+		return log.append('articles', key, 'upsert');
+	}
+
+	/** The delta the server builds for `entry`: the item's current projected fields, signed at serve time. */
+	function deltaFor(entry: SyncLogEntry, item: Record<string, unknown> | null) {
+		return {
+			type: 'delta',
+			seq: entry.seq,
+			collection: entry.collection,
+			action: item === null ? 'delete' : 'upsert',
+			key: entry.key,
+			item,
+			timestamp: entry.timestamp,
+			auth: { alg: 'ed25519', issuer: rootKey.public().toString(), sig: expect.any(String) },
+		};
 	}
 
 	function isDeltaMessage(message: unknown): message is P2PDeltaMessage {
@@ -245,35 +274,19 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		expect(caughtUp1).toEqual({ type: 'caught_up', collection: 'articles', seq: 0 });
 
 		// 4. Live delta push while connected
-		const liveDelta = await log.append({
-			collection: 'articles',
-			action: 'create',
-			key: '3',
-			item: { id: '3', title: 'Live post' },
-		});
+		const liveDelta = await write('3', 'Live post');
 
 		await server.broadcast(liveDelta);
 
 		const receivedLive = await readFrame<P2PDeltaMessage>(stream1.recv);
-		expect(receivedLive).toEqual(liveDelta);
+		expect(receivedLive).toEqual(deltaFor(liveDelta, { id: '3', title: 'Live post' }));
 		expect(await verifyPayload(receivedLive as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 
 		conn1.close(0n, []);
 
 		// 5. While offline, two more writes occur (update + delete)
-		const missed1 = await log.append({
-			collection: 'articles',
-			action: 'update',
-			key: '3',
-			item: { id: '3', title: 'Edited while offline' },
-		});
-
-		const missed2 = await log.append({
-			collection: 'articles',
-			action: 'delete',
-			key: '1',
-			item: null,
-		});
+		const missed1 = await write('3', 'Edited while offline');
+		const missed2 = await write('1', null);
 
 		// 6. Reconnect with cursor since_seq = liveDelta.seq and catch up cleanly
 		const conn2 = await clientEndpoint.connect(serverAddr(), alpnBytes);
@@ -285,13 +298,41 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		const replay2 = await readFrame<P2PDeltaMessage>(stream2.recv);
 		const caughtUp2 = await readFrame<P2PCaughtUpMessage>(stream2.recv);
 
-		expect(replay1).toEqual(missed1);
-		expect(replay2).toEqual(missed2);
+		expect(replay1).toEqual(deltaFor(missed1, { id: '3', title: 'Edited while offline' }));
+		expect(replay2).toEqual(deltaFor(missed2, null));
 		expect(await verifyPayload(replay1 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 		expect(await verifyPayload(replay2 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 		expect(caughtUp2).toEqual({ type: 'caught_up', collection: 'articles', seq: missed2.seq });
 
 		conn2.close(0n, []);
+	});
+
+	test('catch-up sends the current state once per key, and an unreadable item as a delete', async () => {
+		const rootIssuer = rootKey.public().toString();
+		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
+
+		const cursor = await write('1', 'Seen');
+		await write('2', 'Draft');
+		const edited = await write('2', 'Final');
+		// Logged as an upsert, but the row is gone (or hidden) by the time it's served
+		const vanished = await log.append('articles', '9', 'upsert');
+
+		const conn = await clientEndpoint.connect(serverAddr(), alpnBytes);
+		const stream = await conn.openBi();
+
+		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: cursor.seq });
+
+		const first = await readFrame<P2PDeltaMessage>(stream.recv);
+		const second = await readFrame<P2PDeltaMessage>(stream.recv);
+		const caughtUp = await readFrame<P2PCaughtUpMessage>(stream.recv);
+
+		expect(first).toEqual(deltaFor(edited, { id: '2', title: 'Final' }));
+		expect(second).toEqual(deltaFor(vanished, null));
+		expect(await verifyPayload(first as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(await verifyPayload(second as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
+		expect(caughtUp).toEqual({ type: 'caught_up', collection: 'articles', seq: vanished.seq });
+
+		conn.close(0n, []);
 	});
 
 	test('delta broadcast while readAll is in flight is delivered after the snapshot', async () => {
@@ -314,12 +355,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: 0 });
 		await readAllStarted.promise;
 
-		const bufferedDelta = await log.append({
-			collection: 'articles',
-			action: 'create',
-			key: '3',
-			item: { id: '3', title: 'Buffered post' },
-		});
+		const bufferedDelta = await write('3', 'Buffered post');
 
 		await server.broadcast(bufferedDelta);
 
@@ -341,7 +377,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 
 		expect(await verifyPayload(snapshot as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 
-		expect(flushedDelta).toEqual(bufferedDelta);
+		expect(flushedDelta).toEqual(deltaFor(bufferedDelta, { id: '3', title: 'Buffered post' }));
 		expect(await verifyPayload(flushedDelta as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 
 		expect(caughtUp).toEqual({ type: 'caught_up', collection: 'articles', seq: bufferedDelta.seq });
@@ -395,12 +431,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: 0 });
 		await readAllStarted.promise;
 
-		const bufferedDelta = await log.append({
-			collection: 'articles',
-			action: 'create',
-			key: '3',
-			item: { id: '3', title: 'Buffered during readAll' },
-		});
+		const bufferedDelta = await write('3', 'Buffered during readAll');
 
 		await server.broadcast(bufferedDelta);
 
@@ -411,28 +442,26 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 
 		await flushStarted.promise;
 
-		const lateDelta = await log.append({
-			collection: 'articles',
-			action: 'create',
-			key: '4',
-			item: { id: '4', title: 'Broadcast during flush' },
-		});
+		const lateDelta = await write('4', 'Broadcast during flush');
 
 		server.broadcast(lateDelta);
 
 		writeGate.resolve();
 
 		const snapshot = await readFrame<P2PSnapshotMessage>(stream.recv);
-		const flushedDelta = await readFrame<P2PDeltaMessage>(stream.recv);
-		const liveDelta = await readFrame<P2PDeltaMessage>(stream.recv);
-		const caughtUp = await readFrame<P2PCaughtUpMessage>(stream.recv);
+		const frames = [await readFrame(stream.recv), await readFrame(stream.recv), await readFrame(stream.recv)];
+		const [flushedDelta, liveDelta] = frames.filter(isDeltaMessage);
+		const caughtUp = frames.find((frame) => (frame as { type: string }).type === 'caught_up');
 
 		expect(snapshot.seq).toBe(0);
-		expect(flushedDelta).toEqual(bufferedDelta);
-		expect(liveDelta).toEqual(lateDelta);
+		expect(flushedDelta).toEqual(deltaFor(bufferedDelta, { id: '3', title: 'Buffered during readAll' }));
+		expect(liveDelta).toEqual(deltaFor(lateDelta, { id: '4', title: 'Broadcast during flush' }));
 		expect(await verifyPayload(flushedDelta as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 		expect(await verifyPayload(liveDelta as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
-		expect(caughtUp).toEqual({ type: 'caught_up', collection: 'articles', seq: lateDelta.seq });
+
+		// The late delta is built from the current row, so it may land before or after caught_up (as live tail)
+		expect(caughtUp).toMatchObject({ type: 'caught_up', collection: 'articles' });
+		expect([bufferedDelta.seq, lateDelta.seq]).toContain((caughtUp as P2PCaughtUpMessage).seq);
 
 		// Reconnecting from the latest cursor must not replay either delta.
 		const conn2 = await clientEndpoint.connect(serverAddr(), alpnBytes);
@@ -450,29 +479,18 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		conn2.close(0n, []);
 	});
 
-	test('delta broadcast while readSince is in flight is delivered exactly once', async () => {
+	test('delta broadcast while catch-up is in flight is delivered exactly once', async () => {
 		const rootIssuer = rootKey.public().toString();
 		const alpnBytes = Array.from(Buffer.from(DEFAULT_P2P_ALPN));
 		const readSinceDeferred = deferred<void>();
 
-		const missed1 = await log.append({
-			collection: 'articles',
-			action: 'update',
-			key: '2',
-			item: { id: '2', title: 'Updated before catch-up' },
-		});
+		const missed1 = await write('2', 'Updated before catch-up');
+		const missed2 = await write('1', null);
 
-		const missed2 = await log.append({
-			collection: 'articles',
-			action: 'delete',
-			key: '1',
-			item: null,
-		});
+		const originalChangesSince = log.changesSince.bind(log);
 
-		const originalReadSince = log.readSince.bind(log);
-
-		vi.spyOn(log, 'readSince').mockImplementation(async (collection, sinceSeq) => {
-			const result = await originalReadSince(collection, sinceSeq);
+		vi.spyOn(log, 'changesSince').mockImplementation(async (since, collections, limit) => {
+			const result = await originalChangesSince(since, collections, limit);
 			await readSinceDeferred.promise;
 			return result;
 		});
@@ -485,12 +503,7 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 
 		await writeFrame(stream.send, { type: 'sync', collection: 'articles', since_seq: missed1.seq });
 
-		const liveDelta = await log.append({
-			collection: 'articles',
-			action: 'create',
-			key: '3',
-			item: { id: '3', title: 'Live during catch-up' },
-		});
+		const liveDelta = await write('3', 'Live during catch-up');
 
 		await server.broadcast(liveDelta);
 
@@ -500,8 +513,8 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		const replay2 = await readFrame<P2PDeltaMessage>(stream.recv);
 		const caughtUp = await readFrame<P2PCaughtUpMessage>(stream.recv);
 
-		expect(replay1).toEqual(missed2);
-		expect(replay2).toEqual(liveDelta);
+		expect(replay1).toEqual(deltaFor(missed2, null));
+		expect(replay2).toEqual(deltaFor(liveDelta, { id: '3', title: 'Live during catch-up' }));
 		expect(await verifyPayload(replay1 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 		expect(await verifyPayload(replay2 as unknown as Record<string, unknown>, rootIssuer)).toBe(true);
 		expect(caughtUp).toEqual({ type: 'caught_up', collection: 'articles', seq: liveDelta.seq });
@@ -518,14 +531,14 @@ describe('P2PLogStore & P2PServer over real iroh QUIC', () => {
 		conn2.close(0n, []);
 	});
 
-	test('latestSeq is read before readAll for since_seq = 0', async () => {
+	test('the head seq is read before readAll for since_seq = 0', async () => {
 		const readAllDeferred = deferred<Record<string, unknown>[]>();
 		let latestSeqResolved = false;
 
-		const originalLatestSeq = log.latestSeq.bind(log);
+		const originalHead = log.head.bind(log);
 
-		log.latestSeq = async (collection) => {
-			const result = await originalLatestSeq(collection);
+		log.head = async (collections) => {
+			const result = await originalHead(collections);
 			latestSeqResolved = true;
 			return result;
 		};
