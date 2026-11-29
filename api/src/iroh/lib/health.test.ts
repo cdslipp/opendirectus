@@ -4,6 +4,7 @@ import { useBus } from '../../bus/index.js';
 import { redisConfigAvailable } from '../../redis/index.js';
 import { irohConfigAvailable } from '../utils/iroh-config-available.js';
 import { getIrohHealthCheck } from './health.js';
+import { IrohRouter } from './router.js';
 import { irohReady } from './use-endpoint.js';
 
 vi.mock('../../bus/index.js');
@@ -39,6 +40,7 @@ test('Reports ok when all allowlisted peers (excluding self) are connected', asy
 	vi.mocked(irohReady).mockResolvedValue({
 		endpoint: fakeEndpoint('self-id'),
 		peers: [fakePeer('self-id'), fakePeer('peer-a'), fakePeer('peer-b')],
+		router: new IrohRouter(fakeEndpoint('self-id')),
 	});
 
 	vi.mocked(useBus).mockReturnValue({ connectedPeers: () => ['peer-a', 'peer-b'] } as any);
@@ -67,6 +69,7 @@ test('Reports warn when some peers are unreachable', async () => {
 	vi.mocked(irohReady).mockResolvedValue({
 		endpoint: fakeEndpoint('self-id'),
 		peers: [fakePeer('peer-a'), fakePeer('peer-b')],
+		router: new IrohRouter(fakeEndpoint('self-id')),
 	});
 
 	vi.mocked(useBus).mockReturnValue({ connectedPeers: () => ['peer-a'] } as any);
@@ -96,6 +99,7 @@ test('Reports error when peers are configured but none are connected', async () 
 	vi.mocked(irohReady).mockResolvedValue({
 		endpoint: fakeEndpoint('self-id'),
 		peers: [fakePeer('peer-a')],
+		router: new IrohRouter(fakeEndpoint('self-id')),
 	});
 
 	vi.mocked(useBus).mockReturnValue({ connectedPeers: () => [] } as any);

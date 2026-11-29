@@ -400,6 +400,8 @@ describe('Integration Tests', () => {
 						validation: null,
 						validation_message: null,
 						id: 0,
+						searchable: true,
+						sync: null,
 					},
 				};
 
@@ -444,6 +446,8 @@ describe('Integration Tests', () => {
 						validation: null,
 						validation_message: null,
 						id: 0,
+						searchable: true,
+						sync: null,
 					},
 				};
 
