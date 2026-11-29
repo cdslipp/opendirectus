@@ -1,6 +1,6 @@
 import type { Type } from '@directus/types';
 import { describe, expect, test } from 'vitest';
-import { projectSchema, readSyncTargets } from './project.js';
+import { projectSchema, readSyncTargets, TARGET_PATTERN } from './project.js';
 import { blogSnapshot, collection, field, m2o, snapshot } from './test-utils/snapshot.js';
 
 function pk(collectionName: string, type: Type = 'integer') {
@@ -395,6 +395,28 @@ describe('projectSchema', () => {
 
 			expect(settings?.singleton).toBe(true);
 			expect(settings?.fields.map((f) => f.field)).toEqual(['id', 'maintenance', 'site_name']);
+		});
+	});
+
+	describe('sync target names', () => {
+		test('a field with an invalid sync target is still projected and warns about the invalid name once', () => {
+			const input = snapshot({
+				collections: [collection('articles')],
+				fields: [pk('articles'), field('articles', 'title', 'string', { sync: ['app', 'App '] })],
+			});
+
+			const { schema, issues } = projectSchema(input, 'app');
+
+			expect(schema.collections[0]?.fields.map((f) => f.field)).toEqual(['id', 'title']);
+
+			expect(issues).toEqual([
+				{
+					level: 'warning',
+					collection: 'articles',
+					field: 'title',
+					message: `Invalid sync target "App ": target names must match ${TARGET_PATTERN}, so it never matches any target`,
+				},
+			]);
 		});
 	});
 
