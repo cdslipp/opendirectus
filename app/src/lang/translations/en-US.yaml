@@ -1481,6 +1481,7 @@ directus_collection:
   directus_sessions: User session information
   directus_settings: Project configuration options
   directus_shares: Tracks externally shared items
+  directus_sync_log: Index of changes for local-first sync
   directus_users: System users for the platform
   directus_translations: Custom translations
   directus_versions: Content Versions for items

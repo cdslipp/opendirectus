@@ -1,0 +1,14 @@
+# directus_sync_log isn't surfaced in the app, nor accessible from the API
+table: directus_sync_log
+
+fields:
+  - collection: directus_sync_log
+    field: seq
+  - collection: directus_sync_log
+    field: collection
+  - collection: directus_sync_log
+    field: item_key
+  - collection: directus_sync_log
+    field: action
+  - collection: directus_sync_log
+    field: timestamp

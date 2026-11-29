@@ -1,5 +1,6 @@
 import type { LocalSchema } from '@directus/local-first';
 import type { Connection, SecretKey, SendStream } from '@number0/iroh';
+import type { SyncLog, SyncLogEntry } from '../../local-first/log.js';
 import {
 	P2P_PROTOCOL_VERSION,
 	type P2PClientMessage,
@@ -9,7 +10,6 @@ import {
 	type P2PSnapshotMessage,
 } from '../types.js';
 import { readFrame, writeFrame } from './framing.js';
-import type { P2PLogStore } from './log.js';
 import { signPayload } from './sign.js';
 
 export interface P2PExport {
@@ -26,6 +26,8 @@ export interface P2PCollectionProvider {
 	getExport(): Promise<P2PExport>;
 	/** Return all current rows in the collection, projected fields only, for an initial snapshot. */
 	readAll(collection: string): Promise<Record<string, unknown>[]>;
+	/** Return one row's projected fields, or `null` when it's gone or unreadable. */
+	readOne(collection: string, key: string): Promise<Record<string, unknown> | null>;
 }
 
 interface PeerSession {
@@ -42,6 +44,9 @@ interface PeerSession {
 
 const CLOSE_OK = 0n;
 
+/** Log entries read per query during cursor catch-up. */
+const CATCH_UP_PAGE = 500;
+
 /**
  * Serves the `directus/p2p/0` replication protocol to community nodes over iroh QUIC.
  *
@@ -49,15 +54,16 @@ const CLOSE_OK = 0n;
  * Every manifest, snapshot, and delta is signed by `secretKey`.
  */
 export class P2PServer {
-	private log: P2PLogStore;
+	private log: SyncLog;
 	private provider: P2PCollectionProvider;
 	private secretKey: SecretKey;
 	private onError: (error: unknown) => void;
 	private sessions = new Set<PeerSession>();
 	private stopped = false;
+	private broadcasts: Promise<void> = Promise.resolve();
 
 	constructor(options: {
-		log: P2PLogStore;
+		log: SyncLog;
 		provider: P2PCollectionProvider;
 		secretKey: SecretKey;
 		onError?: (error: unknown) => void;
@@ -112,9 +118,21 @@ export class P2PServer {
 		}
 	}
 
-	/** Broadcast a newly appended signed delta to every session subscribed to its collection. */
-	async broadcast(delta: P2PDeltaMessage): Promise<void> {
-		const targets = [...this.sessions].filter((session) => session.subscriptions.has(delta.collection));
+	/**
+	 * Push a newly logged change, as a signed delta, to every session subscribed to its collection.
+	 * Broadcasts run one at a time, so a delta read later (fresher) is never sent before an older one.
+	 */
+	broadcast(entry: SyncLogEntry): Promise<void> {
+		this.broadcasts = this.broadcasts.then(() => this.broadcastNow(entry)).catch((error) => this.onError(error));
+		return this.broadcasts;
+	}
+
+	private async broadcastNow(entry: SyncLogEntry): Promise<void> {
+		const subscribed = (session: PeerSession) => session.subscriptions.has(entry.collection);
+		if ([...this.sessions].some(subscribed) === false) return;
+
+		const delta = await this.buildDelta(entry);
+		const targets = [...this.sessions].filter(subscribed);
 
 		await Promise.all(
 			targets.map((session) => {
@@ -157,7 +175,7 @@ export class P2PServer {
 				collections.push({
 					name: collection.collection,
 					primary_key: collection.primary,
-					latest_seq: await this.log.latestSeq(collection.collection),
+					latest_seq: await this.log.head([collection.collection]),
 				});
 			}
 
@@ -200,7 +218,7 @@ export class P2PServer {
 			session.buffers.set(collection, []);
 
 			if (sinceSeq === 0) {
-				const seq = await this.log.latestSeq(collection);
+				const seq = await this.log.head([collection]);
 				const items = await this.provider.readAll(collection);
 
 				const unsigned = {
@@ -222,12 +240,18 @@ export class P2PServer {
 				return;
 			}
 
-			const deltas = await this.log.readSince(collection, sinceSeq);
+			// Current state per key changed since the cursor, one delta each (state, not history)
 			let lastSeq = sinceSeq;
+			let more = true;
 
-			for (const delta of deltas) {
-				await this.send(session, delta);
-				lastSeq = delta.seq;
+			while (more) {
+				const page = await this.log.changesSince(lastSeq, [collection], CATCH_UP_PAGE);
+				more = page.more;
+
+				for (const entry of page.entries) {
+					await this.send(session, await this.buildDelta(entry));
+					lastSeq = entry.seq;
+				}
 			}
 
 			const flushedSeq = await this.flushBuffer(session, collection, lastSeq);
@@ -241,6 +265,23 @@ export class P2PServer {
 			code: 'UNKNOWN_TYPE',
 			message: `Unsupported message type "${(message as { type: string }).type}"`,
 		});
+	}
+
+	/** Read the item as it is now and sign the delta. A deleted or unreadable item is a delete. */
+	private async buildDelta(entry: SyncLogEntry): Promise<P2PDeltaMessage> {
+		const item = entry.action === 'upsert' ? await this.provider.readOne(entry.collection, entry.key) : null;
+
+		const unsigned = {
+			type: 'delta' as const,
+			seq: entry.seq,
+			collection: entry.collection,
+			action: item === null ? ('delete' as const) : ('upsert' as const),
+			key: entry.key,
+			item,
+			timestamp: entry.timestamp,
+		};
+
+		return { ...unsigned, auth: signPayload(this.secretKey, unsigned) };
 	}
 
 	private flushBuffer(session: PeerSession, collection: string, afterSeq: number): Promise<number> {

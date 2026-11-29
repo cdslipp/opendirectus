@@ -1,20 +1,19 @@
 import { useEnv } from '@directus/env';
 import { ErrorCode, isDirectusError } from '@directus/errors';
-import type { PrimaryKey, SchemaOverview } from '@directus/types';
+import type { PrimaryKey } from '@directus/types';
 import type { SecretKey } from '@number0/iroh';
 import getDatabase from '../database/index.js';
-import emitter from '../emitter.js';
 import { irohConfigAvailable, irohReady } from '../iroh/index.js';
+import { onSyncLogAppend } from '../local-first/hooks.js';
+import { SyncLog } from '../local-first/log.js';
+import { useSchemaCache } from '../local-first/projection.js';
 import { useLogger } from '../logger/index.js';
 import { ItemsService } from '../services/items.js';
 import { getSchema } from '../utils/get-schema.js';
-import { getSnapshot } from '../utils/get-snapshot.js';
-import { P2PLogStore } from './lib/log.js';
 import { buildProjection, type P2PProjection } from './lib/projection.js';
 import { P2PServer } from './lib/server.js';
 import { DEFAULT_P2P_ALPN } from './types.js';
 
-export { P2PLogStore } from './lib/log.js';
 export { P2PServer } from './lib/server.js';
 export { canonicalJson, signingBytes, signPayload, verifyPayload } from './lib/sign.js';
 export { encodeFrame, readFrame, writeFrame } from './lib/framing.js';
@@ -22,6 +21,7 @@ export * from './types.js';
 
 let activeServer: P2PServer | undefined;
 let registeredAlpn: string | undefined;
+let stopBroadcasting: (() => void) | undefined;
 
 /** Whether the opt-in P2P community-node data layer is enabled. */
 export function p2pConfigAvailable(): boolean {
@@ -55,7 +55,7 @@ export async function startP2P(): Promise<void> {
 	}
 
 	const target = (env['P2P_SYNC_TARGET'] as string | undefined) ?? 'admin';
-	const projection = useProjection(target, collections);
+	const projection = useSchemaCache((snapshot) => buildProjection(snapshot, target, collections));
 
 	for (const issue of (await projection()).issues) {
 		const where = issue.field ? `${issue.collection}.${issue.field}` : issue.collection;
@@ -64,10 +64,9 @@ export async function startP2P(): Promise<void> {
 
 	const { endpoint, router } = await irohReady();
 	const secretKey = await resolveSigningKey(env, endpoint.secretKey());
-	const log = new P2PLogStore(getDatabase(), secretKey);
 
 	const server = new P2PServer({
-		log,
+		log: new SyncLog(getDatabase()),
 		secretKey,
 		provider: {
 			async getExport() {
@@ -79,6 +78,16 @@ export async function startP2P(): Promise<void> {
 				if (!service) return [];
 				return await service.readByQuery({ fields, limit: -1 });
 			},
+			async readOne(collection, key) {
+				const { service, fields } = await itemsService(projection, collection);
+				if (!service) return null;
+
+				return await service.readOne(key as PrimaryKey, { fields }).catch((error) => {
+					// A deleted item reads as forbidden
+					if (isDirectusError(error, ErrorCode.Forbidden)) return null;
+					throw error;
+				});
+			},
 		},
 		onError: (error) => logger.warn(error, 'P2P transport error'),
 	});
@@ -89,7 +98,10 @@ export async function startP2P(): Promise<void> {
 	activeServer = server;
 	registeredAlpn = alpn;
 
-	registerReplicationHooks(collections, projection, log, server);
+	// The sync log hooks (registered at startup) report every write; push the exported ones live
+	stopBroadcasting = onSyncLogAppend((entry) => {
+		void server.broadcast(entry);
+	});
 
 	logger.info(
 		{ alpn, target, collections: [...(await projection()).fields.keys()], issuer: secretKey.public().toString() },
@@ -103,8 +115,11 @@ export async function stopP2P(): Promise<void> {
 	const server = activeServer;
 	const alpn = registeredAlpn;
 
+	stopBroadcasting?.();
+
 	activeServer = undefined;
 	registeredAlpn = undefined;
+	stopBroadcasting = undefined;
 
 	if (server === undefined) return;
 
@@ -120,30 +135,6 @@ export async function stopP2P(): Promise<void> {
 	await server.destroy();
 }
 
-/**
- * The current projection, recomputed whenever the schema changes. The cached schema is replaced on
- * every schema change (including `sync` edits), so its identity is the cache key.
- */
-function useProjection(target: string, collections: string[]): () => Promise<P2PProjection> {
-	let last: { schema: SchemaOverview; projection: Promise<P2PProjection> } | undefined;
-
-	return async () => {
-		const schema = await getSchema();
-
-		if (last?.schema !== schema) {
-			const projection = getSnapshot({ schema }).then((snapshot) => buildProjection(snapshot, target, collections));
-			last = { schema, projection };
-
-			// Don't keep a failed projection; the next call retries
-			projection.catch(() => {
-				if (last?.projection === projection) last = undefined;
-			});
-		}
-
-		return last.projection;
-	};
-}
-
 /** An admin-level ItemsService for an exported collection, so rows are API-shaped like REST. */
 async function itemsService(projection: () => Promise<P2PProjection>, collection: string) {
 	const fields = (await projection()).fields.get(collection);
@@ -156,71 +147,6 @@ async function itemsService(projection: () => Promise<P2PProjection>, collection
 	});
 
 	return { service, fields };
-}
-
-function registerReplicationHooks(
-	collections: string[],
-	projection: () => Promise<P2PProjection>,
-	log: P2PLogStore,
-	server: P2PServer,
-): void {
-	const allowed = new Set(collections);
-	const logger = useLogger();
-
-	const handleWrite = async (action: 'create' | 'update', collection: string, keys: unknown[]) => {
-		if (allowed.has(collection) === false) return;
-
-		try {
-			const { service, fields } = await itemsService(projection, collection);
-			if (!service) return;
-
-			for (const rawKey of keys) {
-				const key = String(rawKey);
-
-				const item = await service.readOne(rawKey as PrimaryKey, { fields }).catch((error) => {
-					if (isDirectusError(error, ErrorCode.Forbidden)) return null;
-					throw error;
-				});
-
-				if (!item) continue;
-
-				const delta = await log.append({ collection, action, key, item });
-				await server.broadcast(delta);
-			}
-		} catch (error) {
-			logger.warn(error, 'Failed to replicate %s on %s over P2P', action, collection);
-		}
-	};
-
-	emitter.onAction('items.create', (meta) => {
-		void handleWrite('create', String(meta['collection']), [meta['key']]);
-	});
-
-	emitter.onAction('items.update', (meta) => {
-		const keys = Array.isArray(meta['keys']) ? meta['keys'] : [];
-		void handleWrite('update', String(meta['collection']), keys);
-	});
-
-	emitter.onAction('items.delete', (meta) => {
-		const collection = String(meta['collection']);
-
-		if (allowed.has(collection) === false) return;
-
-		const keys = Array.isArray(meta['payload']) ? meta['payload'] : [];
-
-		void (async () => {
-			try {
-				if ((await projection()).fields.has(collection) === false) return;
-
-				for (const rawKey of keys) {
-					const delta = await log.append({ collection, action: 'delete', key: String(rawKey), item: null });
-					await server.broadcast(delta);
-				}
-			} catch (error) {
-				logger.warn(error, 'Failed to replicate delete on %s over P2P', collection);
-			}
-		})();
-	});
 }
 
 async function resolveSigningKey(env: ReturnType<typeof useEnv>, fallback: SecretKey): Promise<SecretKey> {
