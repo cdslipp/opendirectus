@@ -172,6 +172,7 @@ async function getDatabaseSchema(database: Knex, schemaInspector: SchemaInspecto
 					validation: null,
 					alias: false,
 					searchable: true,
+					sync: [],
 				};
 			}),
 		};
@@ -188,8 +189,9 @@ async function getDatabaseSchema(database: Knex, schemaInspector: SchemaInspecto
 					note: string | null;
 					validation: string | Record<string, any> | null;
 					searchable: boolean;
+					sync: string | string[] | null;
 				}[]
-			>('id', 'collection', 'field', 'special', 'note', 'validation', 'searchable')
+			>('id', 'collection', 'field', 'special', 'note', 'validation', 'searchable', 'sync')
 			.from('directus_fields')),
 		...systemFieldRows,
 	].filter((field) => (field.special ? toArray(field.special) : []).includes('no-data') === false);
@@ -222,6 +224,7 @@ async function getDatabaseSchema(database: Knex, schemaInspector: SchemaInspecto
 			alias: existing?.alias ?? true,
 			validation: (validation as Filter) ?? null,
 			searchable: toBoolean(field.searchable) ?? true,
+			sync: field.sync ? toArray(field.sync) : [],
 		};
 	}
 

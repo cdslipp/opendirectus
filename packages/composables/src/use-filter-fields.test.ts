@@ -51,6 +51,7 @@ const createMockField = (overrides: Partial<Field> = {}): Field => ({
 		validation: null,
 		validation_message: null,
 		searchable: true,
+		sync: null,
 	},
 	...overrides,
 });

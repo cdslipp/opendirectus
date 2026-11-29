@@ -29,6 +29,7 @@ export const FIELD_DEFAULTS: Omit<FieldDefaults, 'type' | 'dbType'> = {
 	validation: null,
 	alias: false,
 	searchable: true,
+	sync: [],
 };
 
 export const INTEGER_FIELD: FieldDefaults = {

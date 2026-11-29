@@ -51,6 +51,7 @@ describe('useSchemaOverview', () => {
 			},
 			meta: {
 				searchable: true,
+				sync: ['app', 'admin'],
 				note: 'primary key field',
 				special: ['some'],
 				validation: { max: 100 },
@@ -95,6 +96,7 @@ describe('useSchemaOverview', () => {
 			dbType: 'int',
 			alias: false,
 			searchable: true,
+			sync: ['app', 'admin'],
 			note: 'primary key field',
 			precision: 10,
 			scale: 0,
@@ -122,6 +124,7 @@ describe('useSchemaOverview', () => {
 			dbType: null,
 			alias: false,
 			searchable: true,
+			sync: [],
 			note: null,
 			precision: null,
 			scale: null,

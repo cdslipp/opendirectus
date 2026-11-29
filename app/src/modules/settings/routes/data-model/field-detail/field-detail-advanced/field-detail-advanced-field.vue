@@ -8,6 +8,7 @@ import VNotice from '@/components/v-notice.vue';
 import VSkeletonLoader from '@/components/v-skeleton-loader.vue';
 import InterfaceSystemInputTranslatedString from '@/interfaces/_system/system-input-translated-string/input-translated-string.vue';
 import InterfaceList from '@/interfaces/list/list.vue';
+import InterfaceTags from '@/interfaces/tags/tags.vue';
 import { useUserStore } from '@/stores/user';
 
 const fieldDetailStore = useFieldDetailStore();
@@ -21,6 +22,7 @@ const type = computed(() => field.value.type);
 const isGenerated = computed(() => field.value.schema?.is_generated);
 const userStore = useUserStore();
 const searchable = syncFieldDetailStoreProperty('field.meta.searchable', true);
+const sync = syncFieldDetailStoreProperty('field.meta.sync', null);
 
 const isSearchableType = computed(() => {
 	// exclude alias fields (o2m, m2m, m2a) as they don't store searchable data
@@ -57,6 +59,11 @@ const isSearchableType = computed(() => {
 		<div v-if="isSearchableType" class="field half-right">
 			<div class="label type-label">{{ $t('searchable') }}</div>
 			<VCheckbox v-model="searchable" :label="$t('field_searchable')" block />
+		</div>
+
+		<div v-if="type !== 'alias'" class="field full">
+			<div class="label type-label">{{ $t('sync_to') }}</div>
+			<InterfaceTags :value="sync" :presets="['app', 'admin']" @input="sync = $event.length ? $event : null" />
 		</div>
 
 		<div v-if="type !== 'group'" class="field full">
