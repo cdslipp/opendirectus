@@ -1,7 +1,20 @@
 import type { SqlDriver } from './driver.js';
 
-/** Run `run` between `BEGIN` and `COMMIT`, rolling back when it throws. */
-export async function transaction(db: SqlDriver, run: () => Promise<void>): Promise<void> {
+/** The last transaction started on each database */
+const queues = new WeakMap<SqlDriver, Promise<unknown>>();
+
+/**
+ * Run `run` between `BEGIN` and `COMMIT`, rolling back when it throws. Transactions on one
+ * database run one after the other, so `run` must not start another.
+ */
+export function transaction(db: SqlDriver, run: () => Promise<void>): Promise<void> {
+	const attempt = () => commit(db, run);
+	const next = (queues.get(db) ?? Promise.resolve()).then(attempt, attempt);
+	queues.set(db, next);
+	return next;
+}
+
+async function commit(db: SqlDriver, run: () => Promise<void>): Promise<void> {
 	await db.exec('BEGIN');
 
 	try {

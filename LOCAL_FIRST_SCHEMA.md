@@ -236,9 +236,10 @@ The local database is a replica of server data, so migration can be blunt and st
 4. Store the new hash.
 
 The one thing a client holds that the server doesn't is **pending local writes**. Those live in an outbox table
-(`_outbox`, outside the projection), which migration never touches. On replay, a pending write that names a field which
-no longer exists is dropped and reported, never silently half-applied. The outbox and the PWA sync engine are a later
-phase (see below). The rule is set now so the generated schema never has to change to fit them.
+(`_outbox`, outside the projection), which migration never touches. On replay, a field that no longer exists is removed
+from the pending write and reported, never dropped silently. A write to a collection that no longer exists is marked
+failed. See [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md#client-directuslocal-first-sync) for the outbox and the rest of
+the client.
 
 Reserved table names in a local database: `_meta` (schema hash, cursors), `_outbox`. Directus collections can't start
 with `_`, so they can't collide.
@@ -299,8 +300,8 @@ State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starti
 2. ✅ `@directus/local-first`: `projectSchema`, `hashSchema`, `emitTypeScript`, `emitSqlite`, CLI with `--check`.
 3. ✅ p2p exporter: fix the snapshot/subscribe race (below), then export the projection (fields + manifest schema).
 4. ✅ P2P_PROTOCOL.md: document `schema` / `schema_hash` in the manifest.
-5. Later: PWA sync engine (cursor sync over REST/WS into OPFS SQLite, outbox), public schema-hash endpoint, chunked
-   snapshots, Drizzle emitter.
+5. ✅ Client sync over REST (cursor pull and outbox): [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md).
+6. Later: WebSocket nudge, public schema-hash endpoint, chunked snapshots, Drizzle emitter.
 
 ### Found in review: snapshot/subscribe race in `P2PServer`
 
