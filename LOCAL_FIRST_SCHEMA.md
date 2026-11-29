@@ -243,6 +243,40 @@ phase (see below). The rule is set now so the generated schema never has to chan
 Reserved table names in a local database: `_meta` (schema hash, cursors), `_outbox`. Directus collections can't start
 with `_`, so they can't collide.
 
+## Client: applying a schema
+
+`migrate` applies a `LocalSchema` to a local database by the rules above:
+
+```ts
+const report = await migrate(db, schema, hash); // schema and hash as in schema.json
+```
+
+`db` is a `SqlDriver`, the only thing a platform has to provide (sqlite-wasm, Tauri's SQL plugin, `node:sqlite`):
+
+```ts
+interface SqlDriver {
+	exec(sql: string, params?: unknown[]): Promise<void>;
+	all<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+}
+```
+
+Every call must run on the same connection, so that the transaction covers them all, and `foreign_keys` must be off.
+`migrate` owns the projected tables, so don't also apply `schema.sql` to the same database: a table that already exists
+is left as it is.
+
+If `hash` matches the stored one, nothing happens. Otherwise `planMigration(stored, schema)` lists the steps
+(`create_table`, `add_column`, `recreate_table`, `drop_table`), and they run in one transaction together with the new
+hash. A failure rolls all of it back. The report is `{ changed, steps, resync }`, where `resync` names the created and
+recreated collections, which have to sync from cursor 0.
+
+State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starting with `_` is touched.
+
+| Key                   | Value                                                                        |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `schema_hash`         | hash of the applied schema                                                   |
+| `schema`              | the applied `LocalSchema` as JSON                                            |
+| `cursor:<collection>` | the collection's sync cursor, deleted when its table is recreated or dropped |
+
 ## Known gaps (accepted for v1)
 
 - **The p2p log is written after commit, outside the item transaction.** If the process dies between a DB commit and the
