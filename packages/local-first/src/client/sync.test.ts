@@ -6,7 +6,8 @@ import { createMemoryDriver } from '../test-utils/node-sqlite-driver.js';
 import type { LocalSchema } from '../types.js';
 import type { SqlDriver } from './driver.js';
 import { migrate } from './migrate.js';
-import { createSync, SchemaMismatchError, type SyncOptions, toRow } from './sync.js';
+import { toRow } from './rows.js';
+import { createSync, SchemaMismatchError, type SyncOptions } from './sync.js';
 
 const local = schema(
 	collection('articles', [field('title'), field('published', { type: 'boolean' }), field('tags', { type: 'csv' })]),

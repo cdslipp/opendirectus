@@ -10,8 +10,14 @@ export type FakeServer = {
 	requests: string[];
 	/** The `Authorization` header of every request */
 	authorization: (string | null)[];
+	/** Every request that is not a GET, with its JSON body */
+	writes: { method: string; path: string; contentType: string | null; body: unknown }[];
+	/** Fail single requests: the status to answer with, or `undefined` to serve the request */
+	reject: ((method: string, path: string) => number | undefined) | undefined;
 	/** Runs before a request is answered */
 	onRequest: ((path: string) => void) | undefined;
+	/** The stored item, whether or not the user may read it */
+	item(collection: string, id: number | string): Item | undefined;
 	write(collection: string, item: Item): void;
 	remove(collection: string, id: number | string): void;
 	/** Revoke read access to an item, which logs nothing. */
@@ -20,7 +26,7 @@ export type FakeServer = {
 };
 
 /**
- * An in-memory Directus that serves `/items/:collection` and `/local-first/:target/changes`
+ * An in-memory Directus that serves `/items/:collection[/:key]` and `/local-first/:target/changes`
  * in the shapes of LOCAL_FIRST_SYNC.md. Every primary key is `id`.
  */
 export function createFakeServer(schemaHash: string): FakeServer {
@@ -43,13 +49,37 @@ export function createFakeServer(schemaHash: string): FakeServer {
 		return hidden.has(`${collection}/${key}`) ? null : (table(collection).get(key) ?? null);
 	}
 
+	/** Create, update or delete an item, answering the way Directus does. */
+	function mutate(method: string, collection: string, key: string | undefined, body: Item): Response {
+		if (method === 'POST') {
+			if (table(collection).has(String(body.id))) return failure(400);
+
+			server.write(collection, body);
+			return Response.json({ data: body });
+		}
+
+		// A singleton is updated without a key.
+		const current = key === undefined ? [...table(collection).values()][0] : read(collection, key);
+
+		if (!current) return failure(403);
+
+		if (method === 'DELETE') {
+			server.remove(collection, current.id);
+			return new Response(null, { status: 204 });
+		}
+
+		const item = { ...current, ...body, id: current.id };
+		server.write(collection, item);
+		return Response.json({ data: item });
+	}
+
 	function listItems(collection: string, query: URLSearchParams): Item | Item[] | { id: null } {
 		const after = query.get('filter[id][_gt]');
 
 		const rows = [...table(collection).keys()]
 			.map((key) => read(collection, key))
-			.filter((item): item is Item => item !== null && (after === null || Number(item.id) > Number(after)))
-			.sort((a, b) => Number(a.id) - Number(b.id))
+			.filter((item): item is Item => item !== null && (after === null || compareIds(item.id, after) > 0))
+			.sort((a, b) => compareIds(a.id, b.id))
 			.slice(0, Number(query.get('limit')));
 
 		return server.singletons.has(collection) ? (rows[0] ?? { id: null }) : rows;
@@ -84,7 +114,13 @@ export function createFakeServer(schemaHash: string): FakeServer {
 		singletons: new Set<string>(),
 		requests: [],
 		authorization: [],
+		writes: [],
+		reject: undefined,
 		onRequest: undefined,
+
+		item(collection, id) {
+			return table(collection).get(String(id));
+		},
 
 		write(collection, item) {
 			table(collection).set(String(item.id), item);
@@ -103,22 +139,44 @@ export function createFakeServer(schemaHash: string): FakeServer {
 		async fetch(input, init) {
 			const url = new URL(String(input));
 			const path = `${url.pathname}${url.search}`;
+			const method = init?.method ?? 'GET';
+			const headers = new Headers(init?.headers);
+			const body = init?.body ? (JSON.parse(String(init.body)) as Item) : undefined;
 			server.requests.push(path);
-			server.authorization.push(new Headers(init?.headers).get('Authorization'));
+			server.authorization.push(headers.get('Authorization'));
+			if (method !== 'GET') server.writes.push({ method, path, contentType: headers.get('Content-Type'), body });
 			server.onRequest?.(path);
 
 			if (server.status !== 200) return new Response(null, { status: server.status });
 
-			const collection = /\/items\/([^/]+)$/.exec(url.pathname)?.[1];
+			const rejected = server.reject?.(method, path);
 
-			const data =
-				collection === undefined
-					? listChanges(url.searchParams)
-					: listItems(decodeURIComponent(collection), url.searchParams);
+			if (rejected !== undefined) return failure(rejected);
 
-			return Response.json({ data });
+			const match = /\/items\/([^/]+)(?:\/([^/]+))?$/.exec(url.pathname);
+
+			if (!match) return Response.json({ data: listChanges(url.searchParams) });
+
+			const collection = decodeURIComponent(match[1]!);
+			const key = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
+
+			if (method !== 'GET') return mutate(method, collection, key, body as Item);
+			if (key === undefined) return Response.json({ data: listItems(collection, url.searchParams) });
+
+			const item = read(collection, key);
+
+			return item ? Response.json({ data: item }) : failure(403);
 		},
 	};
 
 	return server;
+}
+
+function failure(status: number): Response {
+	return Response.json({ errors: [{ message: `Rejected with status ${status}` }] }, { status });
+}
+
+/** Numbers by value, anything else as text. */
+function compareIds(a: number | string, b: number | string): number {
+	return String(a).localeCompare(String(b), 'en', { numeric: true });
 }

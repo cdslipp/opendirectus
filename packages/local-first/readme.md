@@ -33,8 +33,8 @@ Everything but the CLI is isomorphic: it runs in Node and in the browser.
 
 ## Sync
 
-In a client, `migrate` brings the local database up to the generated schema, and `createSync` pulls the rows into it.
-See [LOCAL_FIRST_SYNC.md](../../LOCAL_FIRST_SYNC.md#client-directuslocal-first-sync).
+In a client, `migrate` brings the local database up to the generated schema, and `createSync` pulls the rows into it and
+pushes local writes back. See [LOCAL_FIRST_SYNC.md](../../LOCAL_FIRST_SYNC.md#client-directuslocal-first-sync).
 
 ```ts
 import { createSync, type LocalSchema, migrate } from '@directus/local-first';
@@ -46,3 +46,26 @@ await migrate(db, schema, generated.schema_hash);
 const sync = createSync({ db, schema, url, token: () => auth.token });
 const report = await sync.pull(); // pull again at once when report.resynced
 ```
+
+## Writes
+
+`write` changes the local row at once and queues the change in the `_outbox` table. `push` sends the queue through the
+items API. Pulls leave rows with a queued write alone.
+
+```ts
+const id = crypto.randomUUID();
+await sync.write('notes', 'create', id, { title: 'Draft' });
+await sync.write('notes', 'update', id, { title: 'Final' });
+await sync.write('notes', 'delete', otherId);
+
+const { sent, failed, pending, droppedFields } = await sync.push();
+
+for (const entry of await sync.failed()) {
+	console.warn(entry.collection, entry.key, entry.error);
+	await sync.discard(entry.id);
+}
+```
+
+Collections created offline need a uuid primary key: a create is rejected when the key is an `integer` or `bigInteger`.
+`push` stops at a network error, 401, 408, 429 or 5xx and retries on the next call. Any other 4xx marks the write as
+failed and restores the row from the server.

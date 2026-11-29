@@ -3,6 +3,8 @@ import { hashSchema } from '../hash.js';
 import type { LocalCollection, LocalSchema } from '../types.js';
 import type { SqlDriver } from './driver.js';
 import { cursorKey, readMeta, transaction, writeMeta } from './meta.js';
+import { createOutbox, type Outbox, pendingKeys } from './outbox.js';
+import { type Item, remove, upsert } from './rows.js';
 
 export type SyncOptions = {
 	/** A database that `migrate` has brought up to `schema` */
@@ -42,8 +44,6 @@ export class SchemaMismatchError extends Error {
 	}
 }
 
-type Item = Record<string, unknown>;
-
 type Change = { collection: string; key: string } & (
 	| { action: 'upsert'; item: Item }
 	| { action: 'delete'; item: null }
@@ -58,43 +58,45 @@ type ChangesPage = {
 	more: boolean;
 };
 
-/**
- * Convert an item from the API into the values of its local row: one per projected field,
- * `NULL` for a missing one. Anything outside the projection is dropped.
- */
-export function toRow(collection: LocalCollection, item: Item): Item {
-	return Object.fromEntries(
-		collection.fields.map(({ field, type }) => {
-			const value = item[field] ?? null;
-
-			if (value === null) return [field, null];
-			if (type === 'boolean') return [field, value ? 1 : 0];
-
-			const isJson = type === 'json' || type === 'csv' || type.startsWith('geometry');
-
-			return [field, isJson ? JSON.stringify(value) : value];
-		}),
-	);
-}
+export type Sync = Outbox & { pull(): Promise<PullReport> };
 
 /**
- * Pull the rows of a target into a local database.
+ * Pull the rows of a target into a local database, and push local writes back.
  * See LOCAL_FIRST_SYNC.md, "Initial sync" and "Client".
  */
-export function createSync(options: SyncOptions): { pull(): Promise<PullReport> } {
+export function createSync(options: SyncOptions): Sync {
 	const { db, schema, target = schema.target, pageSize = 500 } = options;
 	const request = options.fetch ?? fetch;
 	const baseUrl = options.url.replace(/\/+$/, '');
 	const collections = new Map(schema.collections.map((entry) => [entry.collection, entry]));
 	let previous: Promise<unknown> = Promise.resolve();
 
-	async function get<T>(path: string, query: Record<string, string>): Promise<T> {
+	/** A request under the current token, with `body` sent as JSON. */
+	async function send(method: string, path: string, body?: unknown): Promise<Response> {
 		const token = await options.token();
-		const search = new URLSearchParams(query).toString();
+		const headers: Record<string, string> = token === null ? {} : { Authorization: `Bearer ${token}` };
 
-		const response = await request(`${baseUrl}${path}${search && `?${search}`}`, {
-			headers: token === null ? {} : { Authorization: `Bearer ${token}` },
+		if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+		return request(`${baseUrl}${path}`, {
+			method,
+			headers,
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		});
+	}
+
+	const outbox = createOutbox({ db, collections, send });
+
+	/** Run after every earlier pull and push has finished. */
+	function enqueue<T>(run: () => Promise<T>): Promise<T> {
+		const next = previous.then(run, run);
+		previous = next;
+		return next;
+	}
+
+	async function get<T>(path: string, query: Record<string, string>): Promise<T> {
+		const search = new URLSearchParams(query).toString();
+		const response = await send('GET', `${path}${search && `?${search}`}`);
 
 		if (!response.ok) {
 			const error = new Error(`GET ${path} failed with status ${response.status}`);
@@ -130,24 +132,6 @@ export function createSync(options: SyncOptions): { pull(): Promise<PullReport> 
 		return permissionsChanged ? null : page;
 	}
 
-	async function upsert(collection: LocalCollection, item: Item): Promise<void> {
-		const row = toRow(collection, item);
-		const columns = collection.fields.map(({ field }) => quoteIdentifier(field));
-		const primary = quoteIdentifier(collection.primary);
-		const updates = columns.filter((column) => column !== primary).map((column) => `${column} = excluded.${column}`);
-
-		await db.exec(
-			`INSERT INTO ${quoteIdentifier(collection.collection)} (${columns.join(', ')}) ` +
-				`VALUES (${columns.map(() => '?').join(', ')}) ` +
-				`ON CONFLICT (${primary}) DO ${updates.length > 0 ? `UPDATE SET ${updates.join(', ')}` : 'NOTHING'}`,
-			collection.fields.map(({ field }) => row[field]),
-		);
-	}
-
-	async function remove({ collection, primary }: LocalCollection, key: string): Promise<void> {
-		await db.exec(`DELETE FROM ${quoteIdentifier(collection)} WHERE ${quoteIdentifier(primary)} = ?`, [key]);
-	}
-
 	/**
 	 * Read every row of a collection through the items API, keyset-paged on the primary key,
 	 * then remove the local rows that weren't served and store `head` as the cursor.
@@ -169,9 +153,13 @@ export function createSync(options: SyncOptions): { pull(): Promise<PullReport> 
 			const items = [data].flat().filter((item) => item[primary] !== null);
 
 			await transaction(db, async () => {
+				const pending = await pendingKeys(db, collection.collection);
+
 				for (const item of items) {
-					await upsert(collection, item);
-					served.add(String(item[primary]));
+					const key = String(item[primary]);
+
+					if (!pending.has(key)) await upsert(db, collection, item);
+					served.add(key);
 				}
 			});
 
@@ -187,8 +175,10 @@ export function createSync(options: SyncOptions): { pull(): Promise<PullReport> 
 				`SELECT CAST(${quoteIdentifier(primary)} AS TEXT) AS key FROM ${quoteIdentifier(collection.collection)}`,
 			);
 
+			const pending = await pendingKeys(db, collection.collection);
+
 			for (const { key } of local) {
-				if (!served.has(key)) await remove(collection, key);
+				if (!served.has(key) && !pending.has(key)) await remove(db, collection, key);
 			}
 
 			await writeMeta(db, cursorKey(collection.collection), String(head));
@@ -198,16 +188,23 @@ export function createSync(options: SyncOptions): { pull(): Promise<PullReport> 
 	/** Apply one page of changes and advance the cursors, in one transaction. */
 	async function applyPage(page: ChangesPage, report: PullReport): Promise<void> {
 		await transaction(db, async () => {
+			const pending = new Map<string, Set<string>>();
+
+			for (const name of collections.keys()) {
+				pending.set(name, await pendingKeys(db, name));
+			}
+
 			for (const change of page.changes) {
 				const collection = collections.get(change.collection);
 
-				if (!collection) continue;
+				// A local edit stays until it is pushed, which brings the server's version back.
+				if (!collection || pending.get(change.collection)!.has(change.key)) continue;
 
 				if (change.action === 'delete') {
-					await remove(collection, change.key);
+					await remove(db, collection, change.key);
 					report.deletes++;
 				} else {
-					await upsert(collection, change.item);
+					await upsert(db, collection, change.item);
 				}
 
 				report.changes++;
@@ -269,11 +266,9 @@ export function createSync(options: SyncOptions): { pull(): Promise<PullReport> 
 	}
 
 	return {
-		pull() {
-			// One at a time: overlapping pulls would nest transactions on the one connection.
-			const next = previous.then(run, run);
-			previous = next;
-			return next;
-		},
+		...outbox,
+		// One at a time with `push`: a page read before a write was pushed must not be applied after it.
+		pull: () => enqueue(run),
+		push: () => enqueue(outbox.push),
 	};
 }

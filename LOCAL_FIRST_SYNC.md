@@ -135,21 +135,48 @@ const db: SqlDriver = /* sqlite-wasm (OPFS) in the browser, tauri-plugin-sql, no
 await migrate(db, schema, hash); // from the generated schema.json
 
 const sync = createSync({ db, schema, url: PUBLIC_DIRECTUS_URL, token: () => auth.token });
+await sync.write('notes', 'create', crypto.randomUUID(), { title: 'Offline' }); // local row + _outbox entry
+await sync.push(); // replay the outbox through the items API
 await sync.pull(); // loop GET …/changes until more = false; upsert / delete rows; store cursor in _meta
 ```
 
 - **Pull** applies a page in one transaction: upsert rows (`INSERT … ON CONFLICT DO UPDATE`), delete rows, then store
   `cursor` in `_meta`. A crash mid-page replays the page, which is harmless because changes are idempotent.
 - **When to pull:** on start, on `visibilitychange`/`online`, and on an interval. A WebSocket "nudge" (`{ target, seq }`
-  on the existing Directus WebSocket) can replace the interval later, without changing the pull itself.
-- **Writes (outbox):** a local write updates the row and appends to `_outbox` in one transaction. A flusher replays the
-  outbox through the normal REST API (`POST/PATCH/DELETE /items/…`), so Directus validation, permissions and hooks run
-  exactly as for any client. On success the entry is removed, and the next pull brings the server's version back. On a
-  permanent failure (403, validation) the entry is marked failed and kept for the app to show. The row is re-pulled so
-  the local copy matches the server again.
+  on the existing Directus WebSocket) can replace the interval later, without changing the pull itself. Push first, at
+  the same moments and after a write.
+- **Writes (outbox):** `write(collection, 'create' | 'update' | 'delete', key, values?)` changes the local row and
+  appends to `_outbox` in one transaction. `values` are API-shaped and limited to projected fields: an unknown field
+  throws, and the primary key is taken from `key`. `push()` replays the outbox in order through the normal REST API
+  (`POST /items/:collection`, `PATCH` and `DELETE /items/:collection/:key`; a singleton is patched without a key), so
+  Directus validation, permissions and hooks run exactly as for any client. It returns
+  `{ sent, failed, pending, droppedFields }`.
+
+  | Answer                       | The entry     | The push                                             |
+  | ---------------------------- | ------------- | ---------------------------------------------------- |
+  | 2xx                          | removed       | goes on; the next pull brings the server's version   |
+  | 401, 408, 429, 5xx, no reply | stays pending | stops, so later writes keep their order; retry later |
+  | any other 4xx                | marked failed | refetches the item to restore the local row, goes on |
+
+  The refetch is `GET /items/:collection/:key?fields=*`. A 403 or 404 deletes the local row. If the item can't be
+  fetched for now, the entry stays pending and the push stops. If a later write to the same item is pending, its local
+  edit is left alone. `failed()` lists the failed entries for the app to show, and `discard(id)` removes one.
+
+- **Offline creates need a uuid primary key.** The client picks the key, because the row has to exist locally before the
+  server has seen it. `write` rejects a create when the primary key is an `integer` or `bigInteger` (the server's
+  sequence owns those): use a uuid primary key for collections created offline. A string key the app chooses works too.
+  Updates and deletes work with any key. A singleton can be updated, not created. A new local row gets the schema's
+  literal defaults for the fields left out, so a `NOT NULL` field without one has to be in `values`.
+- **Pull keeps local edits:** the initial sync and the change feed skip every key with a pending entry, deletes and the
+  initial sync's cleanup included. Pushing the entry brings the row back in line, through the change index on success
+  and through the refetch on failure. Failed entries protect nothing. `pull` and `push` of one `createSync` never
+  overlap, so create one per database.
+- **`_outbox`** `(id, collection, action, item_key, payload, status, error, created_at)` is created on first use.
+  `migrate` never touches it.
 - **Conflicts:** the server's last write wins, which is Directus' own behaviour for concurrent REST clients. The outbox
-  replays writes in order, and a field the server dropped since the write was queued is removed before replay and
-  reported. Field-level merge (CRDT) belongs to the signed-write tier in P2P_TRUST_LAYER.md, not here.
+  replays writes in order. A field that left the schema since the write was queued is removed before replay and counted
+  in `droppedFields`; a write to a collection that left the schema is marked failed. Field-level merge (CRDT) belongs to
+  the signed-write tier in P2P_TRUST_LAYER.md, not here.
 
 ## Order of work
 
@@ -158,5 +185,5 @@ await sync.pull(); // loop GET …/changes until more = false; upsert / delete r
 2. `GET /local-first/:target/changes` with `permissions_hash`/`schema_hash`, plus tests for: a revoked row arriving as a
    delete, an unreadable field arriving as `null`, one entry per key, paging.
 3. Client `createSync().pull()` against the endpoint, tested end to end with node:sqlite and a real API.
-4. Outbox and flusher.
+4. ✅ Outbox and flusher.
 5. Later: WebSocket nudge, log retention and `cursor_expired`, compacting superseded rows.
