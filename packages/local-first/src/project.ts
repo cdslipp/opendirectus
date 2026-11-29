@@ -50,6 +50,27 @@ function selectCollections(
 
 	for (const collection of [...fieldsByCollection.keys()].sort(compareNames)) {
 		const fields = fieldsByCollection.get(collection) ?? [];
+
+		// An invalid target name never matches any target, so it is reported regardless of which
+		// target is being projected, once per field per name.
+		for (const field of fields) {
+			const reported = new Set<string>();
+
+			for (const name of readSyncTargets(field)) {
+				if (TARGET_PATTERN.test(name) || reported.has(name)) continue;
+
+				reported.add(name);
+
+				issues.push(
+					warning(
+						collection,
+						field.field,
+						`Invalid sync target "${name}": target names must match ${TARGET_PATTERN}, so it never matches any target`,
+					),
+				);
+			}
+		}
+
 		const flagged = fields.filter((field) => isSyncedTo(field, target));
 
 		if (flagged.length === 0) continue;
