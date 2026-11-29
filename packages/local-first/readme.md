@@ -7,10 +7,13 @@ Generates local-first SQLite schemas and TypeScript types from a Directus schema
 ## CLI
 
 ```sh
-directus-local-first --target app --out src/lib/db/generated \
-  ( --url https://cms.example.org --token $DIRECTUS_SCHEMA_TOKEN  |  --snapshot ./directus/snapshot.json )
+DIRECTUS_TOKEN=… directus-local-first --target app --out src/lib/db/generated \
+  ( --url https://cms.example.org  |  --snapshot ./directus/snapshot.json )
   [--check]
 ```
+
+`--url` sends the token in `DIRECTUS_TOKEN` (or `--token`, which overrides it) as a Bearer token. Prefer the environment
+variable: it keeps the token out of argv and shell history.
 
 Writes `schema.json` (the projected schema and its hash), `schema.ts` and `schema.sql`, only when their content changed.
 `--check` writes nothing and exits 1 if any file would change. Projection errors exit 1; warnings are printed.

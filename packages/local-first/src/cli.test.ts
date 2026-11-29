@@ -10,11 +10,11 @@ let dir: string;
 let out: string;
 let snapshotPath: string;
 
-function createIo(fetchFn: CliIo['fetch'] = vi.fn()) {
+function createIo(fetchFn: CliIo['fetch'] = vi.fn(), env: CliIo['env'] = {}) {
 	const log = vi.fn<(message: string) => void>();
 	const error = vi.fn<(message: string) => void>();
 
-	return { log, error, fetch: fetchFn };
+	return { log, error, fetch: fetchFn, env };
 }
 
 async function writeSnapshot(snapshot: Snapshot): Promise<void> {
@@ -154,6 +154,37 @@ describe('runCli', () => {
 		expect(await readFile(join(out, 'schema.sql'), 'utf8')).toContain('CREATE TABLE IF NOT EXISTS "articles"');
 	});
 
+	test('reads the token from DIRECTUS_TOKEN when --token is omitted', async () => {
+		const fetchFn = vi.fn<CliIo['fetch']>(async () => Response.json({ data: blogSnapshot() }));
+		const io = createIo(fetchFn, { DIRECTUS_TOKEN: 'from-env' });
+
+		const code = await runCli(['--target', 'app', '--out', out, '--url', 'https://cms.example.org'], io);
+
+		expect(code).toBe(0);
+
+		expect(fetchFn).toHaveBeenCalledWith('https://cms.example.org/schema/snapshot', {
+			headers: { Authorization: 'Bearer from-env' },
+		});
+	});
+
+	test('--token wins over DIRECTUS_TOKEN', async () => {
+		const fetchFn = vi.fn<CliIo['fetch']>(async () => Response.json({ data: blogSnapshot() }));
+		const io = createIo(fetchFn, { DIRECTUS_TOKEN: 'from-env' });
+
+		await runCli(['--target', 'app', '--out', out, '--url', 'https://cms.example.org', '--token', 'from-flag'], io);
+
+		expect(fetchFn).toHaveBeenCalledWith('https://cms.example.org/schema/snapshot', {
+			headers: { Authorization: 'Bearer from-flag' },
+		});
+	});
+
+	test('--url without a token exits 1', async () => {
+		const io = createIo();
+
+		expect(await runCli(['--target', 'app', '--out', out, '--url', 'https://cms.example.org'], io)).toBe(1);
+		expect(io.error.mock.calls[0]?.[0]).toMatch(/^--url needs --token or the DIRECTUS_TOKEN environment variable/);
+	});
+
 	test('a failed fetch exits 1', async () => {
 		const fetchFn = vi.fn<CliIo['fetch']>(async () => new Response('nope', { status: 403, statusText: 'Forbidden' }));
 		const io = createIo(fetchFn);
@@ -202,7 +233,10 @@ describe('parseOptions', () => {
 		[['--target', 'App', '--out', 'gen', '--snapshot', 's.json'], '--target must match'],
 		[['--target', 'app', '--snapshot', 's.json'], '--out is required'],
 		[['--target', 'app', '--out', 'gen'], 'One of --url or --snapshot is required'],
-		[['--target', 'app', '--out', 'gen', '--url', 'https://x'], '--url needs --token'],
+		[
+			['--target', 'app', '--out', 'gen', '--url', 'https://x'],
+			'--url needs --token or the DIRECTUS_TOKEN environment variable',
+		],
 		[['--target', 'app', '--out', 'gen', '--url', 'https://x', '--token', 't', '--snapshot', 's.json'], 'not both'],
 		[['--target', 'app', '--out', 'gen', '--snapshot', 's.json', '--nope'], "Unknown option '--nope'"],
 	])('rejects %j', (argv, message) => {

@@ -7,12 +7,12 @@ import { TARGET_PATTERN } from './project.js';
 import type { ProjectionIssue } from './types.js';
 
 export const USAGE: string = `Usage: directus-local-first --target <name> --out <dir>
-       (--url <directus-url> --token <token> | --snapshot <file.json>) [--check]
+       (--url <directus-url> [--token <token>] | --snapshot <file.json>) [--check]
 
   --target    target name in directus_fields.sync, such as "app" or "admin"
   --out       directory for schema.json, schema.ts and schema.sql
-  --url       Directus URL; fetches GET /schema/snapshot (needs --token)
-  --token     static admin token, sent as a Bearer token
+  --url       Directus URL; fetches GET /schema/snapshot (needs a token)
+  --token     static admin token, sent as a Bearer token; defaults to $DIRECTUS_TOKEN
   --snapshot  file from \`directus schema snapshot --format json\`
   --check     write nothing; exit 1 if any file would change`;
 
@@ -27,12 +27,14 @@ export type CliIo = {
 	log: (message: string) => void;
 	error: (message: string) => void;
 	fetch: typeof fetch;
+	env: Record<string, string | undefined>;
 };
 
 const defaultIo: CliIo = {
 	log: (message) => process.stdout.write(`${message}\n`),
 	error: (message) => process.stderr.write(`${message}\n`),
 	fetch: (input, init) => fetch(input, init),
+	env: process.env,
 };
 
 /** Run the CLI and return its exit code. */
@@ -40,7 +42,7 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
 	let options: CliOptions;
 
 	try {
-		options = parseOptions(argv);
+		options = parseOptions(argv, io.env);
 	} catch (error) {
 		io.error(`${errorMessage(error)}\n\n${USAGE}`);
 		return 1;
@@ -92,7 +94,8 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
 	return 0;
 }
 
-export function parseOptions(argv: string[]): CliOptions {
+/** `--token` falls back to `DIRECTUS_TOKEN`, so the token needn't sit in argv or shell history. */
+export function parseOptions(argv: string[], env: CliIo['env'] = {}): CliOptions {
 	const { values } = parseArgs({
 		args: argv,
 		strict: true,
@@ -106,7 +109,8 @@ export function parseOptions(argv: string[]): CliOptions {
 		},
 	});
 
-	const { target, out, url, token, snapshot } = values;
+	const { target, out, url, snapshot } = values;
+	const token = values.token ?? env['DIRECTUS_TOKEN'];
 
 	if (!target) throw new Error('--target is required');
 	if (!TARGET_PATTERN.test(target)) throw new Error(`--target must match ${TARGET_PATTERN}`);
@@ -120,7 +124,7 @@ export function parseOptions(argv: string[]): CliOptions {
 	}
 
 	if (!url) throw new Error('One of --url or --snapshot is required');
-	if (!token) throw new Error('--url needs --token');
+	if (!token) throw new Error('--url needs --token or the DIRECTUS_TOKEN environment variable');
 
 	return { target, out, check, source: { kind: 'url', url, token } };
 }

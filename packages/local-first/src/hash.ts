@@ -5,6 +5,16 @@ import type { LocalSchema } from './types.js';
  * canonicalisation as `api/src/p2p/lib/sign.ts`, so TypeScript and Rust hash identical bytes.
  */
 export function canonicalJson(value: unknown): string {
+	// Objects with a `toJSON` method (e.g. `Date`) serialize as their `toJSON` result on the wire, so
+	// canonical JSON must hash the same value `JSON.stringify` would emit, not `{}`.
+	if (value !== null && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+		return canonicalJson((value as { toJSON: () => unknown }).toJSON());
+	}
+
+	if (typeof value === 'bigint') {
+		return JSON.stringify(value.toString());
+	}
+
 	if (value === null || typeof value !== 'object') {
 		return JSON.stringify(value);
 	}

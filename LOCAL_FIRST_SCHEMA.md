@@ -173,13 +173,14 @@ Files are written only when their content changes, so a no-op run touches nothin
 ### CLI
 
 ```sh
-directus-local-first --target app --out src/lib/db/generated \
-  ( --url https://cms.example.org --token $DIRECTUS_SCHEMA_TOKEN  |  --snapshot ./directus/snapshot.json )
+DIRECTUS_TOKEN=… directus-local-first --target app --out src/lib/db/generated \
+  ( --url https://cms.example.org  |  --snapshot ./directus/snapshot.json )
   [--check]
 ```
 
-- `--url` + `--token` fetch `GET /schema/snapshot` (admin-only in Directus; use a dedicated, static admin token kept in
-  the app's CI secrets, never shipped to the client).
+- `--url` fetches `GET /schema/snapshot` with the token in `DIRECTUS_TOKEN` as a Bearer token (admin-only in Directus;
+  use a dedicated, static admin token kept in the app's CI secrets, never shipped to the client). `--token` overrides
+  it, but the environment variable keeps the token out of argv and shell history.
 - `--snapshot` reads a file from `directus schema snapshot --format json`. This is the offline path: a repo can commit
   its snapshot and build with no server reachable.
 - `--check` writes nothing and exits 1 if any file would change. Run it in CI and in `pnpm check`.
@@ -190,7 +191,7 @@ In a SvelteKit app:
 ```jsonc
 // package.json
 "scripts": {
-	"schema": "directus-local-first --target app --out src/lib/db/generated --url $PUBLIC_DIRECTUS_URL --token $DIRECTUS_SCHEMA_TOKEN",
+	"schema": "directus-local-first --target app --out src/lib/db/generated --url $PUBLIC_DIRECTUS_URL",
 	"prebuild": "pnpm schema",
 	"check": "pnpm schema --check && svelte-kit sync && svelte-check"
 }

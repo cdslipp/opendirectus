@@ -36,9 +36,11 @@
 		"test:coverage": "vitest run --coverage",
 		"typecheck": "tsc --noEmit"
 	},
+	"dependencies": {
+		"@directus/types": "workspace:*"
+	},
 	"devDependencies": {
 		"@directus/tsconfig": "catalog:",
-		"@directus/types": "workspace:*",
 		"@types/node": "catalog:",
 		"@vitest/coverage-v8": "catalog:",
 		"tsdown": "catalog:",

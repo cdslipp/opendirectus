@@ -19,6 +19,17 @@ describe('canonicalJson', () => {
 		expect(canonicalJson({ a: undefined, b: 2 })).toBe('{"b":2}');
 	});
 
+	test('serializes objects with toJSON as their toJSON result', () => {
+		const date = new Date('2026-11-28T12:00:00.000Z');
+
+		expect(canonicalJson({ at: date })).toBe('{"at":"2026-11-28T12:00:00.000Z"}');
+		expect(canonicalJson({ toJSON: () => ({ b: 1, a: 2 }) })).toBe('{"a":2,"b":1}');
+	});
+
+	test('serializes bigint as a string', () => {
+		expect(canonicalJson({ big: 9007199254740993n })).toBe('{"big":"9007199254740993"}');
+	});
+
 	test('serializes primitives like JSON.stringify', () => {
 		expect(canonicalJson('a"b')).toBe('"a\\"b"');
 		expect(canonicalJson(1.5)).toBe('1.5');
