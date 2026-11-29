@@ -4,8 +4,9 @@ How rows reach the local SQLite databases that [LOCAL_FIRST_SCHEMA.md](./LOCAL_F
 writes get back. LOCAL_FIRST_SCHEMA.md decides **which columns exist**. This doc decides **which rows arrive, and
 when**.
 
-> **Status — 2026-11-29.** Steps 1 and 2 of [Order of work](#order-of-work) are built: `directus_sync_log`, the p2p
-> exporter on it, and `GET /local-first/:target/changes` and `rows/:collection`. The client side is next.
+> **Status — 2026-11-29.** Steps 1–4 of [Order of work](#order-of-work) are built and verified end to end against a live
+> API (`pnpm --filter @directus/local-first run e2e`): `directus_sync_log`, the p2p exporter on it,
+> `GET /local-first/:target/changes` and `rows/:collection`, and the client's `migrate`, `pull`, `write` and `push`.
 
 ## The shape of it
 
@@ -244,6 +245,7 @@ await sync.pull(); // loop GET …/changes until more = false; upsert / delete r
    as a delete, an unreadable field arriving as `null`, one entry per key, paging, and
    `GET /local-first/:target/rows/:collection` for the initial sync. (`api/src/local-first/{changes,rows}.ts`,
    `api/src/controllers/local-first.ts`.)
-3. Client `createSync().pull()` against the endpoint, tested end to end with node:sqlite and a real API.
+3. ✅ Client `createSync().pull()` against the endpoints, tested end to end with node:sqlite and a real API
+   (`packages/local-first/e2e/run.sh`).
 4. ✅ Outbox and flusher.
 5. Later: WebSocket nudge, log retention and `cursor_expired`, compacting superseded rows.

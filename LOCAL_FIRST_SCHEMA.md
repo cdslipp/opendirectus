@@ -7,7 +7,9 @@ are **generated from Directus**, never written by hand, so they can't drift from
 > Companion to [IROH_P2P.md](./IROH_P2P.md) (tiers), [P2P_PROTOCOL.md](./P2P_PROTOCOL.md) (the `directus/p2p/0` wire
 > format, which carries this schema) and [P2P_TRUST_LAYER.md](./P2P_TRUST_LAYER.md).
 
-> **Status — 2026-11-28.** Spec. Build order and status are in [Order of work](#order-of-work).
+> **Status — 2026-11-29.** Built: the `sync` field setting, `@directus/local-first` (projection, generator CLI, client
+> `migrate`) and the projected p2p export. See [Order of work](#order-of-work) and, for moving rows,
+> [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md).
 
 ## The rule
 
@@ -304,7 +306,7 @@ State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starti
 5. ✅ Client sync over REST (cursor pull and outbox): [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md).
 6. Later: WebSocket nudge, public schema-hash endpoint, chunked snapshots, Drizzle emitter.
 
-### Found in review: snapshot/subscribe race in `P2PServer`
+### Found in review: snapshot/subscribe race in `P2PServer` (fixed 2026-11-29)
 
 `api/src/p2p/lib/server.ts` reads `latestSeq` and `readAll` in parallel and only subscribes the session after sending
 the snapshot. Two ways to lose a write:
