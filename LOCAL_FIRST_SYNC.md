@@ -105,8 +105,9 @@ from the hash the client stored, the client resyncs every collection in the targ
 schema changes: the client regenerates nothing at runtime. It runs `migrate()` against the schema it was built with, and
 a mismatch means the app itself needs an update.
 
-**Existence leak, accepted:** a `delete` for a row the user never saw tells them that some key changed. Keys are usually
-UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary keys), don't sync it.
+**Existence leak, accepted:** in a collection the user can read, a `delete` for a row they never saw tells them that
+some key changed. Keys are usually UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary
+keys), don't sync it.
 
 ## Initial sync: `GET /local-first/:target/rows/:collection`
 

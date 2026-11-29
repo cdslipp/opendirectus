@@ -1,9 +1,16 @@
-import { ErrorCode, InvalidQueryError, isDirectusError } from '@directus/errors';
+import { InvalidQueryError } from '@directus/errors';
 import type { PrimaryKey } from '@directus/types';
 import getDatabase from '../database/index.js';
-import { validateAccess } from '../permissions/modules/validate-access/validate-access.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
-import { assertTarget, parseLimit, projectItem, type ReadContext, readReadable, targetProjections } from './read.js';
+import {
+	assertTarget,
+	canRead,
+	parseLimit,
+	projectItem,
+	type ReadContext,
+	readReadable,
+	targetProjections,
+} from './read.js';
 
 export interface RowsPage {
 	items: Record<string, unknown>[];
@@ -50,17 +57,4 @@ export async function readRows(
 		next: last === undefined ? null : encodeCursor(last, target, collection),
 		more: keys.length === limit,
 	};
-}
-
-/** Whether any read permission applies to the collection, for some of its rows at least. */
-async function canRead(collection: string, { accountability, schema }: ReadContext): Promise<boolean> {
-	if (accountability === null) return true;
-
-	try {
-		await validateAccess({ accountability, action: 'read', collection }, { schema, knex: getDatabase() });
-		return true;
-	} catch (error) {
-		if (isDirectusError(error, ErrorCode.Forbidden)) return false;
-		throw error;
-	}
 }

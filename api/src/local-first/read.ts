@@ -3,6 +3,7 @@ import { ErrorCode, InvalidQueryError, isDirectusError } from '@directus/errors'
 import { TARGET_PATTERN } from '@directus/local-first';
 import type { Accountability, Item, PrimaryKey, SchemaOverview } from '@directus/types';
 import getDatabase from '../database/index.js';
+import { validateAccess } from '../permissions/modules/validate-access/validate-access.js';
 import { ItemsService } from '../services/items.js';
 import { useTargetProjections } from './projection.js';
 
@@ -53,4 +54,17 @@ export async function readReadable(collection: string, keys: PrimaryKey[], conte
 /** Only the projected fields of a row; one the user can't read is `null`. */
 export function projectItem(fields: string[], row: Item): Record<string, unknown> {
 	return Object.fromEntries(fields.map((field) => [field, field in row ? row[field] : null]));
+}
+
+/** Whether any read permission applies to the collection, for some of its rows at least. */
+export async function canRead(collection: string, { accountability, schema }: ReadContext): Promise<boolean> {
+	if (accountability === null) return true;
+
+	try {
+		await validateAccess({ accountability, action: 'read', collection }, { schema, knex: getDatabase() });
+		return true;
+	} catch (error) {
+		if (isDirectusError(error, ErrorCode.Forbidden)) return false;
+		throw error;
+	}
 }
