@@ -4,6 +4,7 @@ import type { EndpointAddr, Endpoint as IrohEndpoint } from '@number0/iroh';
 import type { Redis } from 'ioredis';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { irohConfigAvailable, irohReady } from '../../iroh/index.js';
+import { IrohRouter } from '../../iroh/lib/router.js';
 import { redisConfigAvailable, useRedis } from '../../redis/index.js';
 import { _cache, destroyBus, useBus } from './use-bus.js';
 
@@ -29,7 +30,7 @@ const enableIroh = (
 	peers: EndpointAddr[] = [],
 ) => {
 	vi.mocked(irohConfigAvailable).mockReturnValue(true);
-	vi.mocked(irohReady).mockResolvedValue({ endpoint, peers });
+	vi.mocked(irohReady).mockResolvedValue({ endpoint, peers, router: new IrohRouter(endpoint) });
 	vi.mocked(useEnv).mockReturnValue(env as any);
 };
 

@@ -199,6 +199,8 @@ describe('sanitizeField', () => {
 				validation: null,
 				validation_message: null,
 				width: 'full',
+				searchable: true,
+				sync: null,
 			},
 			schema: {
 				comment: null,
@@ -250,6 +252,8 @@ describe('sanitizeField', () => {
 				validation: null,
 				validation_message: null,
 				width: 'full',
+				searchable: true,
+				sync: null,
 			},
 			schema: {
 				data_type: 'integer',
@@ -298,6 +302,8 @@ describe('sanitizeField', () => {
 				validation: null,
 				validation_message: null,
 				width: 'full',
+				searchable: true,
+				sync: null,
 			},
 			schema: {
 				data_type: 'integer',
@@ -346,6 +352,8 @@ describe('sanitizeField', () => {
 				validation: null,
 				validation_message: null,
 				width: 'full',
+				searchable: true,
+				sync: null,
 			},
 			type: 'integer',
 		});
@@ -489,6 +497,8 @@ describe('sanitizeSystemField', () => {
 				validation: null,
 				validation_message: null,
 				width: 'full',
+				searchable: true,
+				sync: null,
 			},
 			schema: {
 				name: 'email',
