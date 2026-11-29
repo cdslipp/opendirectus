@@ -25,6 +25,35 @@ describe('P2P signing & canonical JSON', () => {
 		expect(a).toBe('{"a":{"b":2,"d":4},"list":[{"x":2,"y":1}],"z":1}');
 	});
 
+	test('canonicalJson serializes Dates as their ISO string form', () => {
+		const withDate = canonicalJson({ id: 1, updated_at: new Date('2026-01-02T03:04:05.678Z') });
+		const withString = canonicalJson({ id: 1, updated_at: '2026-01-02T03:04:05.678Z' });
+
+		expect(withDate).toBe(withString);
+		expect(withDate).toBe('{"id":1,"updated_at":"2026-01-02T03:04:05.678Z"}');
+	});
+
+	test('canonicalJson serializes bigints as decimal strings', () => {
+		expect(canonicalJson(123n)).toBe('"123"');
+		expect(canonicalJson({ seq: 123n })).toBe('{"seq":"123"}');
+	});
+
+	test('Signs payloads containing Dates and verifies after a JSON round trip', async () => {
+		const rootKey = SecretKey.generate();
+
+		const payload = {
+			type: 'delta',
+			seq: 1,
+			collection: 'articles',
+			item: { id: '1', updated_at: new Date('2026-01-02T03:04:05.678Z') },
+		};
+
+		const signed = { ...payload, auth: signPayload(rootKey, payload) };
+		const roundTripped = JSON.parse(JSON.stringify(signed)) as Record<string, unknown>;
+
+		expect(await verifyPayload(roundTripped, rootKey.public().toString())).toBe(true);
+	});
+
 	test('Signs and verifies payloads, rejecting tampering and wrong issuers', async () => {
 		const rootKey = SecretKey.generate();
 		const otherKey = SecretKey.generate();

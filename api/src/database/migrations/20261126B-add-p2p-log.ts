@@ -2,7 +2,7 @@ import type { Knex } from 'knex';
 
 export async function up(knex: Knex): Promise<void> {
 	await knex.schema.createTable('directus_p2p_log', (table) => {
-		table.bigIncrements('seq').primary();
+		table.bigIncrements('seq');
 		table.string('collection', 255).notNullable();
 		table.string('action', 16).notNullable();
 		table.string('item_key', 255).notNullable();
