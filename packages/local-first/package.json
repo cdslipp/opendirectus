@@ -34,7 +34,8 @@
 		"bundle": "tsdown src/index.ts src/bin.ts --dts",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"e2e": "bash e2e/run.sh"
 	},
 	"dependencies": {
 		"@directus/types": "workspace:*"
