@@ -1,6 +1,13 @@
 import { useEnv } from '@directus/env';
 import { ForbiddenError, InvalidPayloadError, ServiceUnavailableError } from '@directus/errors';
-import { ClientMessage, type PrimaryKey, type SchemaOverview, type WebSocketClient, WS_TYPE } from '@directus/types';
+import {
+	type ClientID,
+	ClientMessage,
+	type PrimaryKey,
+	type SchemaOverview,
+	type WebSocketClient,
+	WS_TYPE,
+} from '@directus/types';
 import { toArray } from '@directus/utils';
 import { difference, intersection, isEmpty, upperFirst } from 'lodash-es';
 import getDatabase from '../../database/index.js';
@@ -47,6 +54,7 @@ export class CollabHandler {
 	private cleanupInterval?: NodeJS.Timeout;
 	private busHandler?: (event: any) => void;
 	private eventQueue = Promise.resolve();
+	private clientQueues = new Map<ClientID, Promise<void>>();
 
 	/**
 	 * Initialize the handler
@@ -206,45 +214,70 @@ export class CollabHandler {
 			this.messenger.addClient(client);
 		});
 
-		// listen to incoming messages on the connected websockets
-		emitter.onAction('websocket.message', async ({ client, message }) => {
+		// listen to incoming messages on the connected websockets, one at a time for each of them: a focus,
+		// which checks permissions first, must not be overtaken by the release sent after it
+		emitter.onAction('websocket.message', ({ client, message }) => {
 			if (getMessageType(message) !== WS_TYPE.COLLAB) return;
 
-			try {
-				await this.ensureEnabled();
-			} catch (error) {
-				if (error instanceof ServiceUnavailableError && error.message.includes('Collaborative editing is disabled')) {
-					this.messenger.handleError(client.uid, error, message.action);
-					this.messenger.terminateClient(client.uid);
-					return;
-				}
-
-				throw error;
-			}
-
-			const { data, error } = ClientMessage.safeParse(message);
-
-			if (!data) {
-				this.messenger.handleError(
-					client.uid,
-					new InvalidPayloadError({
-						reason: `Couldn't parse payload. ${error.message}`,
-					}),
-				);
-
-				return;
-			}
-
-			try {
-				await this[`on${upperFirst(data.action)}`](client, message);
-			} catch (error) {
-				this.messenger.handleError(client.uid, error, data?.action);
-			}
+			return this.inOrder(client.uid, () => this.handleMessage(client, message));
 		});
 
 		// unsubscribe when a connection drops
 		emitter.onAction('websocket.error', ({ client }) => this.onLeave(client));
 		emitter.onAction('websocket.close', ({ client }) => this.onLeave(client));
+	}
+
+	/**
+	 * Run a client's task once its earlier ones have settled
+	 */
+	private inOrder(client: ClientID, task: () => Promise<void>): Promise<void> {
+		const previous = this.clientQueues.get(client) ?? Promise.resolve();
+		const next = previous.catch(() => undefined).then(task);
+
+		const forget = () => {
+			if (this.clientQueues.get(client) === next) this.clientQueues.delete(client);
+		};
+
+		this.clientQueues.set(client, next);
+		next.then(forget, forget);
+
+		return next;
+	}
+
+	/**
+	 * Validate a collaborative editing message and act on it
+	 */
+	private async handleMessage(client: WebSocketClient, message: any) {
+		try {
+			await this.ensureEnabled();
+		} catch (error) {
+			if (error instanceof ServiceUnavailableError && error.message.includes('Collaborative editing is disabled')) {
+				this.messenger.handleError(client.uid, error, message.action);
+				this.messenger.terminateClient(client.uid);
+				return;
+			}
+
+			throw error;
+		}
+
+		const { data, error } = ClientMessage.safeParse(message);
+
+		if (!data) {
+			this.messenger.handleError(
+				client.uid,
+				new InvalidPayloadError({
+					reason: `Couldn't parse payload. ${error.message}`,
+				}),
+			);
+
+			return;
+		}
+
+		try {
+			await this[`on${upperFirst(data.action)}`](client, message);
+		} catch (error) {
+			this.messenger.handleError(client.uid, error, data?.action);
+		}
 	}
 
 	startBackgroundJobs() {

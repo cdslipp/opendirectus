@@ -896,6 +896,37 @@ describe('CollabHandler', () => {
 		});
 	});
 
+	describe('message order', () => {
+		test('handles one message of a client at a time, and other clients meanwhile', async () => {
+			const handled: (string | null)[] = [];
+			let finishFirst!: () => void;
+
+			vi.spyOn(handler, 'onFocus').mockImplementation(async (_client, message) => {
+				if (message.field === 'title') await new Promise<void>((resolve) => (finishFirst = resolve));
+				handled.push(message.field);
+			});
+
+			const listener = vi
+				.mocked(emitter.onAction)
+				.mock.calls.find((call: any[]) => call[0] === 'websocket.message')![1] as any;
+
+			const send = (client: unknown, field: string | null) =>
+				listener({ client, message: { type: 'collab', action: 'focus', room: 'room', field } });
+
+			// A focus that takes a while, then its release
+			const focus = send(mockClient, 'title');
+			const release = send(mockClient, null);
+			await send({ ...mockClient, uid: 'other-client' }, 'content');
+
+			expect(handled).toEqual(['content']);
+
+			finishFirst();
+			await Promise.all([focus, release]);
+
+			expect(handled).toEqual(['content', 'title', null]);
+		});
+	});
+
 	describe('Cleanup Job', () => {
 		test('performs heritage sweep for dead nodes', async () => {
 			const cleanupJob = vi

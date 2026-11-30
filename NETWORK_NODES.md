@@ -88,9 +88,11 @@ Presence extends it rather than replacing it:
   initials as subscribable state. The app adds the field helper that reports focus and blur (the theatre example's
   `PresenceField`). Directus gives a field to one member at a time, and sends user ids only, so the client fetches names
   from `/users/:id` under the viewer's permissions.
-- **Collection rooms** are the one change to the server: upstream only joins `item: null` on a singleton. This fork also
-  allows it on any collection the user has some read access to, for presence only: no pending changes, and saves and
-  deletes of the collection's items leave the room alone.
+- **Collection rooms** are one of two changes this makes to the server: upstream only joins `item: null` on a singleton.
+  This fork also allows it on any collection the user has some read access to, for presence only: no pending changes,
+  and saves and deletes of the collection's items leave the room alone.
+- **Message order** is the other: a node handles each client's collab messages one at a time, so a focus, which waits on
+  permission checks, can't be overtaken by the release sent after it and left stuck.
 - **Node ↔ node:** a new iroh ALPN, `directus/presence/0`. Every few seconds each node sends its peers a heartbeat with
   its local members per room: user display name, colour and focused field. Nodes merge remote members into their rooms
   as remote clients, and a remote member that misses three heartbeats is dropped. Nothing is agreed or stored, so a
