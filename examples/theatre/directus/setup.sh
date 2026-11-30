@@ -66,8 +66,8 @@ allow "$member" shows update null "$show_fields"
 for c in show_credits performances; do
 	for action in create update delete; do allow "$member" "$c" "$action"; done
 done
-# The names behind the initials in presence.
-allow "$member" directus_users read null '["id","first_name","last_name","email"]'
+# The names behind the initials in presence. Never the email address: that's personal data.
+allow "$member" directus_users read null '["id","first_name","last_name"]'
 role=$(req POST /roles '{"name":"Member","icon":"theater_comedy"}' | jq -r .data.id)
 req POST /access "{\"role\":\"$role\",\"policy\":\"$member\"}" >/dev/null
 user() { # user EMAIL PASSWORD FIRST_NAME LAST_NAME

@@ -18,7 +18,7 @@ type RoomEntry = {
 	/** The server's id for the room, once joined; everything below belongs to that membership */
 	id: string | null;
 	connection: string | null;
-	members: Map<string, { user: string; color: PresenceColor }>;
+	members: Map<string, { user: string; color: PresenceColor; remote: boolean }>;
 	focuses: Map<string, string>;
 	/** The focus the server was last told */
 	sent: string | null;
@@ -208,7 +208,7 @@ export function createPresence(options: PresenceOptions): Presence {
 			room.joining = false;
 			room.id = message.room;
 			room.connection = message.connection;
-			room.members = new Map(message.users.map(({ connection, user, color }) => [connection, { user, color }]));
+			room.members = new Map(message.users.map((user) => [user.connection, member(user)]));
 			room.focuses = new Map(Object.entries(message.focuses));
 			room.sent = room.focuses.get(message.connection) ?? null;
 			color ??= room.members.get(message.connection)?.color ?? null;
@@ -225,7 +225,7 @@ export function createPresence(options: PresenceOptions): Presence {
 
 		switch (message.action) {
 			case 'join':
-				room.members.set(message.connection, { user: message.user, color: message.color });
+				room.members.set(message.connection, member(message));
 				users.request(message.user);
 				break;
 			case 'leave':
@@ -271,9 +271,15 @@ export function createPresence(options: PresenceOptions): Presence {
 		room.sent = null;
 	}
 
-	/** The wanted field, unless someone else is in it */
+	/**
+	 * The wanted field, unless someone else on this node is in it. Directus only arbitrates between its own
+	 * clients: giving way to a member on another node, who may give way in turn, would never settle.
+	 */
 	function ownFocus(room: RoomEntry): string | null {
-		const taken = [...room.focuses].some(([uid, field]) => uid !== room.connection && field === room.wanted);
+		const taken = [...room.focuses].some(
+			([uid, field]) => field === room.wanted && uid !== room.connection && !room.members.get(uid)?.remote,
+		);
+
 		return taken ? null : room.wanted;
 	}
 
@@ -395,6 +401,10 @@ export function createPresence(options: PresenceOptions): Presence {
 			}
 		},
 	};
+}
+
+function member({ user, color, remote }: { user: string; color: PresenceColor; remote?: string }) {
+	return { user, color, remote: remote !== undefined };
 }
 
 /** Directus may send an item key back as a string or a number */

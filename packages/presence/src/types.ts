@@ -1,8 +1,8 @@
 export type User = {
 	id: string;
-	/** First and last name, else the email address, else "Someone" (also while the name is being fetched) */
+	/** First and last name, else "Member" (also while the name is being fetched) */
 	name: string;
-	/** One or two letters for a badge, "?" when nothing is known */
+	/** One or two letters for a badge, from the first and last name, else "M" */
 	initials: string;
 };
 

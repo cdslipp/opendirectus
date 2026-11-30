@@ -51,7 +51,7 @@ field below is flagged `sync: ["app"]` unless marked _server only_.
 | Role     | Reads                                                                  | Writes                                                           |
 | -------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | Public   | venues, people; shows, credits and performances of **published** shows | nothing                                                          |
-| `member` | everything, drafts included; users' names and email addresses          | update shows; create, update and delete credits and performances |
+| `member` | everything, drafts included; users' first and last names               | update shows; create, update and delete credits and performances |
 
 People's `email` and shows' `budget` are never synced to anyone, whatever their role: they're not flagged.
 
@@ -62,8 +62,9 @@ description or new performance notes, everyone else with that form open sees it 
 initials underneath. Guests have no WebSocket access, so nothing happens for them.
 
 It runs on Directus' collaborative editing WebSocket. `setup.sh` turns on the `collaborative_editing_enabled` setting,
-lets members read user names, and adds the `performances` alias to what members may read and update on shows (the new
-performance form reports its focus there). An instance set up before presence needs `setup.sh --reset`.
+lets members read users' first and last names (not their email addresses), and adds the `performances` alias to what
+members may read and update on shows (the new performance form reports its focus there). An instance set up before
+presence needs `setup.sh --reset`.
 
 Directus gives a field to one person at a time, and a field you leave (another window included) is no longer yours.
 

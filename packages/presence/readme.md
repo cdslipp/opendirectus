@@ -23,12 +23,12 @@ presence.close(); // signing out
 - **One socket** per `createPresence`. It authenticates with the access token, answers Directus' pings, replaces an
   expired token in place, and reconnects with a delay doubling from 1 to 30 seconds, rejoining its rooms.
 - **Signed out:** when `token` gives `null` no socket is opened, rooms stay empty, and the next subscribe asks again.
-- **Names:** Directus sends user ids only, so each user is fetched once from
-  `/users/:id?fields=first_name,last_name,email`. Without a name the initials come from the email address; a user you
-  may not read is "Someone" (`?`).
+- **Names:** Directus sends user ids only, so each user is fetched once from `/users/:id?fields=first_name,last_name`.
+  Email addresses are never asked for. A user without a name, or one you may not read, is "Member" (`M`).
 - **Colours:** Directus picks one per member and room; `color` is its CSS value from the exported `PRESENCE_COLORS`.
 - **Focus** is exclusive in Directus: one member per field. While someone else is in your field your focus is held back,
-  and claimed when they leave it.
+  and claimed when they leave it. That holds between the clients of one node; a member on another node (shared over
+  `directus/presence/0`) doesn't hold yours back.
 - **Errors** Directus reports go to `onError`. They don't name a room, so a refused room just stays empty.
 
 ## What Directus needs
@@ -38,4 +38,4 @@ presence.close(); // signing out
 - The project setting `collaborative_editing_enabled` (off by default).
 - To join an item's room, read access to the item; for a collection room, any read access to the collection.
 - To focus a field, read **and** update access to that field.
-- To show names, read access to `first_name`, `last_name` and `email` of `directus_users`.
+- To show names, read access to `id`, `first_name` and `last_name` of `directus_users`.

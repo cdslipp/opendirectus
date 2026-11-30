@@ -1,27 +1,17 @@
 import type { User } from './types.js';
 
-type Profile = { first_name?: string | null; last_name?: string | null; email?: string | null };
+type Profile = { first_name?: string | null; last_name?: string | null };
 
 /** The name and initials to show for a user, from whatever of their profile is known */
 export function toUser(id: string, profile: Profile = {}): User {
 	const names = [profile.first_name, profile.last_name].map((name) => name?.trim() ?? '').filter(Boolean);
 
-	if (names.length > 0) return { id, name: names.join(' '), initials: initials(names) };
+	if (names.length === 0) return { id, name: 'Member', initials: 'M' };
 
-	const email = profile.email?.trim();
-
-	if (email) {
-		// "ada.lovelace@example.org" gives "AL"
-		const parts = email.split('@')[0]!.split(/[._+-]+/);
-		return { id, name: email, initials: initials(parts.filter(Boolean).slice(0, 2)) };
-	}
-
-	return { id, name: 'Someone', initials: '?' };
-}
-
-function initials(words: string[]): string {
 	// Array.from keeps a character outside the basic plane in one piece.
-	return words.map((word) => Array.from(word)[0]!.toUpperCase()).join('') || '?';
+	const initials = names.map((name) => Array.from(name)[0]!.toUpperCase()).join('');
+
+	return { id, name: names.join(' '), initials };
 }
 
 export type UsersOptions = {
@@ -50,7 +40,8 @@ export function createUsers(options: UsersOptions) {
 			if (!token) return;
 
 			const response = await options.fetch(
-				`${options.url}/users/${encodeURIComponent(id)}?fields=first_name,last_name,email`,
+				// Names only: an email address is personal data, and presence has no use for it.
+				`${options.url}/users/${encodeURIComponent(id)}?fields=first_name,last_name`,
 				{ headers: { Authorization: `Bearer ${token}` } },
 			);
 

@@ -249,8 +249,8 @@ describe('connection', () => {
 describe('rooms', () => {
 	test('lists the members with names, colours and who you are', async () => {
 		const fetch = fakeUsers({
-			u1: { first_name: 'Demo', last_name: 'Member', email: 'member@example.com' },
-			u2: { first_name: null, last_name: null, email: 'ada.lovelace@example.com' },
+			u1: { first_name: 'Demo', last_name: 'Person' },
+			u2: { first_name: ' ', last_name: null },
 		});
 
 		const { listener } = await joined({ fetch });
@@ -258,14 +258,14 @@ describe('rooms', () => {
 		expect(listener.members()).toEqual([
 			{
 				uid: 'me',
-				user: { id: 'u1', name: 'Demo Member', initials: 'DM' },
+				user: { id: 'u1', name: 'Demo Person', initials: 'DP' },
 				color: PRESENCE_COLORS.blue,
 				focus: null,
 				self: true,
 			},
 			{
 				uid: 'them',
-				user: { id: 'u2', name: 'ada.lovelace@example.com', initials: 'AL' },
+				user: { id: 'u2', name: 'Member', initials: 'M' },
 				color: PRESENCE_COLORS.pink,
 				focus: null,
 				self: false,
@@ -285,15 +285,34 @@ describe('rooms', () => {
 		// u1, and u2 whose refusal is remembered too.
 		expect(fetch).toHaveBeenCalledTimes(2);
 
-		expect(fetch).toHaveBeenCalledWith('http://directus.test/users/u1?fields=first_name,last_name,email', {
+		expect(fetch).toHaveBeenCalledWith('http://directus.test/users/u1?fields=first_name,last_name', {
 			headers: { Authorization: 'Bearer token' },
 		});
 	});
 
-	test('shows a placeholder for a user it may not read', async () => {
+	test('shows a neutral label for a user it may not read', async () => {
 		const { member } = await joined();
 
-		expect(member('them').user).toEqual({ id: 'u2', name: 'Someone', initials: '?' });
+		expect(member('them').user).toEqual({ id: 'u2', name: 'Member', initials: 'M' });
+	});
+
+	test('never makes a name out of an email address', async () => {
+		const fetch = fakeUsers({ u2: { first_name: null, last_name: null, email: 'ada.lovelace@example.com' } });
+		const { member } = await joined({ fetch });
+
+		expect(member('them').user).toEqual({ id: 'u2', name: 'Member', initials: 'M' });
+	});
+
+	test('takes initials from whichever name there is', async () => {
+		const fetch = fakeUsers({
+			u1: { first_name: 'Ada', last_name: '' },
+			u2: { first_name: null, last_name: 'ørsted' },
+		});
+
+		const { member } = await joined({ fetch });
+
+		expect(member('me').user.initials).toBe('A');
+		expect(member('them').user.initials).toBe('Ø');
 	});
 
 	test('asks again after a request that failed in passing', async () => {
@@ -309,7 +328,7 @@ describe('rooms', () => {
 
 		FakeSocket.last.receive(message);
 		await settle();
-		expect(listener.members()[0]!.user.initials).toBe('?');
+		expect(listener.members()[0]!.user.initials).toBe('M');
 
 		FakeSocket.last.receive(message);
 		await settle();
@@ -451,6 +470,34 @@ describe('focus', () => {
 		expect(socket.take()).toEqual([focus('r1', null)]);
 
 		socket.receive({ type: 'collab', action: 'leave', room: 'r1', connection: 'them' });
+		expect(socket.take()).toEqual([focus('r1', 'title')]);
+	});
+
+	test('does not give way to a member on another node, who nobody arbitrates with', async () => {
+		const { socket, room, member } = await joined();
+		const remote = { user: 'u3', connection: 'node:far', color: 'red', remote: 'node' };
+		socket.receive({ type: 'collab', action: 'join', room: 'r1', ...remote });
+		socket.receive({ type: 'collab', action: 'focus', room: 'r1', connection: 'node:far', field: 'title' });
+
+		room.focus('title');
+
+		expect(socket.take()).toEqual([focus('r1', 'title')]);
+		expect(member('me').focus).toBe('title');
+		expect(member('node:far').focus).toBe('title');
+
+		socket.receive({ type: 'collab', action: 'focus', room: 'r1', connection: 'node:far', field: null });
+		socket.receive({ type: 'collab', action: 'focus', room: 'r1', connection: 'node:far', field: 'title' });
+
+		expect(socket.take()).toEqual([]);
+	});
+
+	test('knows a member on another node from init too', async () => {
+		const { socket, room } = await joined();
+		const message = init('r1', '1', { them: 'title' });
+		socket.receive({ ...message, users: [message.users[0], { ...message.users[1], remote: 'node' }] });
+
+		room.focus('title');
+
 		expect(socket.take()).toEqual([focus('r1', 'title')]);
 	});
 

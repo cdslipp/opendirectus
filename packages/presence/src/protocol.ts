@@ -18,6 +18,15 @@ export type ClientMessage =
 	| { type: 'collab'; action: 'leave'; room: string }
 	| { type: 'collab'; action: 'focus'; room: string; field: string | null };
 
+/** A member as `init` and `join` describe one */
+type RoomUser = {
+	user: string;
+	connection: string;
+	color: PresenceColor;
+	/** Set when the member is on another node: that node's id */
+	remote?: string;
+};
+
 export type RoomMessage =
 	| {
 			type: 'collab';
@@ -30,9 +39,9 @@ export type RoomMessage =
 			connection: string;
 			/** Connection id to field */
 			focuses: Record<string, string>;
-			users: { user: string; connection: string; color: PresenceColor }[];
+			users: RoomUser[];
 	  }
-	| { type: 'collab'; action: 'join'; room: string; user: string; connection: string; color: PresenceColor }
+	| ({ type: 'collab'; action: 'join'; room: string } & RoomUser)
 	| { type: 'collab'; action: 'leave'; room: string; connection: string }
 	| { type: 'collab'; action: 'focus'; room: string; connection: string; field: string | null }
 	| { type: 'collab'; action: 'delete'; room: string };
