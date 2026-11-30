@@ -1481,6 +1481,8 @@ directus_collection:
   directus_sessions: User session information
   directus_settings: Project configuration options
   directus_shares: Tracks externally shared items
+  directus_network_cursors: How far this node has replicated each peer
+  directus_network_outbox: Writes waiting for the node that owns the row
   directus_sync_log: Index of changes for local-first sync
   directus_sync_node: This node's id for local-first sync
   directus_sync_rows: Which node owns each synced row

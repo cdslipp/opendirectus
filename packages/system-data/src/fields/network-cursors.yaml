@@ -1,0 +1,8 @@
+# directus_network_cursors isn't surfaced in the app, nor accessible from the API
+table: directus_network_cursors
+
+fields:
+  - collection: directus_network_cursors
+    field: peer
+  - collection: directus_network_cursors
+    field: seq

@@ -73,6 +73,55 @@ iroh on its own ALPN (`directus/sync/0`), generalising today's one-way `directus
 Applying a change on a replica writes the row through `ItemsService` with a replication accountability: Directus
 validation and hooks run, but nothing is re-logged as a local write.
 
+### v1 over HTTP (built)
+
+Configuration, on every node:
+
+| Variable                | Default | What                                                                                                     |
+| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `NETWORK_PEERS`         |         | the peers: a JSON array of `{ "id", "url", "token" }`, or a comma list of `id\|url\|token`; empty is off |
+| `NETWORK_TARGET`        | `node`  | the sync target nodes replicate: the fields flagged with it are what moves between nodes                 |
+| `NETWORK_PULL_INTERVAL` | `5000`  | ms between rounds; each round sends the outbox, then pulls every peer                                    |
+
+`id` is the peer's node id (its iroh `EndpointId`, or the id in its `directus_sync_node`), `url` the base URL of its
+API, and `token` the static token of the account this node holds on that peer. What a node gets from a peer, and what it
+may write there, is bounded by that account's permissions on the peer.
+
+- **Pull** (`api/src/network/pull.ts`): one cursor per peer, in `directus_network_cursors (peer, seq)`, over that peer's
+  log. The first time, it reads the head (`changes?origin=<peer>` without `since`), pages every collection of the target
+  through `rows/:collection?owner=<peer>`, stores the head, then follows `changes?since=<cursor>&origin=<peer>`. Each
+  page is applied in one transaction together with the cursor that follows it; a crash replays the page, which is
+  harmless. A change becomes a create when the row is missing here, else an update, or a delete
+  (`api/src/network/apply.ts`), through `replicationItemsService` with the change's origin. Changes whose origin is this
+  node are skipped.
+- **Only from the owner.** A node reads each peer's _own_ changes and rows (`origin` and `owner` filters), never rows
+  that peer holds as a replica. The feed is current state without a version, so a copy relayed through a third node can
+  be older than the one already here and would overwrite it, and two replicas would re-apply each other's applies
+  forever. With a full mesh every row still arrives, straight from its owner. Relaying (a datacentre passing org A's
+  rows to org B) needs a per-origin version on each change, and comes with `directus/sync/0`.
+- **Forwarding** (`api/src/network/forward.ts`): routes in front of `/items` take single-item writes
+  (`POST /items/:collection` with a key, `PATCH` and `DELETE /items/:collection/:key`) to a synced row a configured peer
+  owns. The writer's permissions are checked here first; then the write goes to the owner's REST API under this node's
+  account, with `?fields=*`, `X-Directus-Forwarded-Node` (this node) and `X-Directus-Forwarded-User` (the writer's user
+  id, which the owner logs and never uses for permissions). When the owner accepts, its row is applied here as
+  replication from the owner, and the caller gets the row as this node now reads it, like any write. When the owner
+  refuses (a 403, a 400 validation error, …) the caller gets the owner's status and errors unchanged. A 401 means the
+  owner refused this node's token: the caller gets a 503.
+
+  It isn't the ownership filter hook that forwards: a filter can only change a payload or throw, so it can't stop the
+  local write and still answer with success. Batches, GraphQL, flows and extensions writing to a row owned elsewhere
+  still get that hook's 403, as does any write to a row whose owner is not a configured peer.
+
+- **Owner unreachable:** the write waits in `directus_network_outbox`
+  (`id, owner, collection, action, item_key, payload, user, created_at, error`) and the caller gets **`202 Accepted`**
+  with `{ "data": null, "queued": { "id", "owner" } }`. Nothing is applied locally ahead of the owner, so the row here
+  keeps its old value until the owner has the write. Later writes for that owner queue behind it, to keep their order.
+  Every round sends the outbox oldest first (`api/src/network/outbox.ts`): an owner that still doesn't answer keeps its
+  writes waiting, and a write it refuses gets the owner's error in `error` and isn't sent again. A browser that pushed
+  it got a 2xx, so its own outbox has let go of it: the forwarding node is now responsible for it.
+
+Three-node check: `node api/scripts/network-harness.mjs` (A, B and C on ports 8071–8073, each with its own sqlite file).
+
 ## Presence
 
 Directus already has field-level presence for one instance: the collab WebSocket (`api/src/websocket/collab`). Rooms are
@@ -107,7 +156,12 @@ Presence extends it rather than replacing it:
    once in `directus_sync_node`), `accountability.replication = { origin }` set by `replicationItemsService()` in
    `hooks.ts`, and one filter hook that refuses local writes to rows owned elsewhere (forwarding replaces it in step 2).
    Verified with unit tests and one local instance; the two-process test comes with step 2.
-2. ⬜ Node-to-node replication over HTTP, with write forwarding to the owner. Two or three local instances.
+2. ✅ Node-to-node replication over HTTP, with write forwarding to the owner. Built: `api/src/network` (see
+   [v1 over HTTP](#v1-over-http-built)), `NETWORK_PEERS`, `NETWORK_TARGET`, `NETWORK_PULL_INTERVAL`, migration
+   `20261129C` (`directus_network_cursors`, `directus_network_outbox`) and `owner` on the `rows` endpoint. Verified with
+   unit tests and three local instances (`node api/scripts/network-harness.mjs`): a row created on B reaches A and C; an
+   edit on C to B's row is forwarded to B and comes back to A and C; with B stopped the edit is queued and lands when B
+   returns; deletes propagate; the owner stays B everywhere; log counts stay put after convergence.
 3. ✅ Presence: `@directus/presence` against one node's collab WebSocket, used in the theatre example (initials on the
    shows page, coloured outlines and initials under focused fields).
 4. ✅ Presence between nodes over `directus/presence/0`. `api/src/presence`, enabled with `PRESENCE_ENABLED`,

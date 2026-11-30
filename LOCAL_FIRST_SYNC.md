@@ -173,6 +173,8 @@ GET /local-first/app/rows/articles?after=<cursor>&limit=500
 - `after` (optional): the `next` of the last page, unchanged. Anything that isn't a cursor the server issued for this
   target and collection is an `INVALID_QUERY` error (400).
 - `limit` (optional): keys scanned per page, with the same default and cap as `changes`.
+- `owner` (optional, a node id): only the rows that node owns (a row with no recorded owner is this node's), so a peer
+  node syncs each owner's rows from that owner. `next` and `more` still follow every key scanned.
 - A collection that isn't in the target's projection is an `INVALID_QUERY` error (400), so this reads nothing that isn't
   synced.
 
