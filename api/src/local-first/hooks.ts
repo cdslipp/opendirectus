@@ -102,8 +102,8 @@ export function registerSyncLogHooks(): void {
 	) => {
 		if (accountability?.replication || keys.length === 0 || isSynced(schema, collection) === false) return;
 
-		const self = await nodeId();
 		// The write's own connection: on sqlite a second one would wait on its open transaction
+		const self = await nodeId(database);
 		const owners = await ownersOf(database, collection, keys.map(String));
 
 		for (const [key, owner] of owners) {
