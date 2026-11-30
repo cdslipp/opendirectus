@@ -43,6 +43,20 @@ check "member changes: draft upserted" '["upsert"]' \
 all="$guest_changes$guest_shows$guest_people$member_changes$member_shows$member_people"
 check "budget never in /local-first" 0 "$(grep -c '"budget"\|48500' <<<"$all" || true)"
 check "email never in /local-first" 0 "$(grep -c '"email"\|@example.com' <<<"$all" || true)"
+check "collaborative editing is on" true \
+	"$(get /settings theatre-admin-token | jq .data.collaborative_editing_enabled)"
+check "member reads other members' names" '["Demo","Second"]' \
+	"$(get '/users?fields=first_name&sort=first_name' "$member" |
+		jq -c '[.data[].first_name | select(. == "Demo" or . == "Second")]')"
+other=$(curl -gsf -H 'Authorization: Bearer theatre-admin-token' \
+	"$API/users?filter[email][_eq]=member2@example.com&fields=id" | jq -r '.data[0].id')
+code() { curl -gs -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $member" "$API$1"; } # code PATH, as member
+check "member reads another user's name" 200 "$(code "/users/$other?fields=first_name,last_name")"
+check "member may not read another user's email" 403 "$(code "/users/$other?fields=email")"
+check "member may not filter users by email" 403 "$(code '/users?filter[email][_eq]=member2@example.com&fields=id')"
+everyone=$(get '/users?fields=*' "$member")
+check "no email in anything a member gets from /users" 0 "$(grep -c '"email"\|@example.com' <<<"$everyone" || true)"
+check "guest reads no users" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$API/users")"
 check "admin still sees the budget" 48500 \
 	"$(get /items/shows/30000000-0000-4000-8000-000000000001 theatre-admin-token | jq -c .data.budget)"
 

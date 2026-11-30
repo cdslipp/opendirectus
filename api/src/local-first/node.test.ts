@@ -48,6 +48,38 @@ describe('nodeId', () => {
 	});
 });
 
+describe('nodeId inside a write', () => {
+	test('uses the connection of the write, even while another lookup waits for one', async () => {
+		const { nodeId } = await load();
+		let outside: Promise<string> | undefined;
+
+		// sqlite has one connection, held by the transaction until it returns
+		const inside = await db.transaction(async (trx) => {
+			outside = nodeId();
+			return nodeId(trx);
+		});
+
+		expect(await outside).toBe(inside);
+	});
+
+	test('does not remember an id that was rolled back', async () => {
+		const { nodeId } = await load();
+		let undone: string | undefined;
+
+		await expect(
+			db.transaction(async (trx) => {
+				undone = await nodeId(trx);
+				throw new Error('rollback');
+			}),
+		).rejects.toThrow('rollback');
+
+		const kept = await nodeId();
+
+		expect(kept).not.toBe(undone);
+		expect(await db('directus_sync_node').select('node_id')).toEqual([{ node_id: kept }]);
+	});
+});
+
 describe('ownership', () => {
 	test('ownersOf returns recorded owners only; recordOwner replaces or keeps', async () => {
 		const { ownersOf, recordOwner } = await load();

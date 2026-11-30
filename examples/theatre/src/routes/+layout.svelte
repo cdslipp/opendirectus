@@ -3,6 +3,7 @@
   import { onMount, type Snippet } from 'svelte';
   import { page } from '$app/state';
   import FailedWrites from '$lib/FailedWrites.svelte';
+  import { connectPresence } from '$lib/presence.svelte';
   import SyncStatus from '$lib/SyncStatus.svelte';
   import { sync } from '$lib/sync.svelte';
   import { Button, DarkModeToggle } from '$lib/ui';
@@ -10,6 +11,13 @@
   let { children }: { children: Snippet } = $props();
 
   onMount(() => sync.start());
+
+  // The session is re-read after every sync; the socket only follows who is signed in.
+  const email = $derived(sync.session?.email);
+
+  $effect(() => {
+    if (email) return connectPresence();
+  });
 
   const nav = [
     { href: '/', label: 'Shows', match: ['/', '/shows'] },

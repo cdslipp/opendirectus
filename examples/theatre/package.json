@@ -12,6 +12,7 @@
 	},
 	"dependencies": {
 		"@directus/local-first": "workspace:*",
+		"@directus/presence": "workspace:*",
 		"@sqlite.org/sqlite-wasm": "catalog:"
 	},
 	"devDependencies": {

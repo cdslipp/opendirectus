@@ -2,15 +2,19 @@
   import { page } from '$app/state';
   import { getShow, showCredits, showPerformances } from '$lib/db/queries';
   import { formatDateRange } from '$lib/format';
+  import { otherPeople } from '$lib/people';
+  import { liveRoom } from '$lib/presence.svelte';
   import PerformanceForm from '$lib/show/PerformanceForm.svelte';
   import PerformanceList from '$lib/show/PerformanceList.svelte';
   import ShowEditor from '$lib/show/ShowEditor.svelte';
   import { live, sync } from '$lib/sync.svelte';
-  import { Badge, Button, CreditList, DetailHeader, SectionHeader } from '$lib/ui';
+  import { Badge, Button, CreditList, DetailHeader, PresenceBadges, SectionHeader } from '$lib/ui';
 
   const show = live((db) => getShow(db, page.params.id!));
   const credits = live((db) => showCredits(db, page.params.id!));
   const performances = live((db) => showPerformances(db, page.params.id!));
+
+  const room = liveRoom('shows', () => page.params.id);
 
   let editing = $state(false);
 </script>
@@ -35,10 +39,11 @@
     {#if current.venue}
       <a href="/venues/{current.venue}" class="link ml-2 text-sm">About the venue</a>
     {/if}
+    <PresenceBadges members={otherPeople(room.members)} class="mt-2" />
   </DetailHeader>
 
   {#if editing}
-    <ShowEditor show={current} ondone={() => (editing = false)} />
+    <ShowEditor show={current} {room} ondone={() => (editing = false)} />
   {:else if current.description}
     <p class="mb-8 max-w-2xl leading-relaxed whitespace-pre-line">{current.description}</p>
   {/if}
@@ -52,7 +57,7 @@
     <SectionHeader title="Performances" />
     <PerformanceList performances={performances.current ?? []} editable={Boolean(sync.session)} />
     {#if sync.session}
-      <PerformanceForm showId={current.id} />
+      <PerformanceForm showId={current.id} {room} />
     {/if}
   </section>
 {:else if show.current === null}

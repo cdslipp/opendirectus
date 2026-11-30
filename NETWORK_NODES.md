@@ -132,9 +132,16 @@ users.
 
 Presence extends it rather than replacing it:
 
-- **Browser ↔ its node:** the existing collab protocol (`join`, `leave`, `focus`). `@directus/presence` is a small
-  browser client for it: room membership, focus, colours and initials as reactive state, plus a field helper that
-  reports focus and blur.
+- **Browser ↔ its node:** the existing collab protocol (`join`, `leave`, `focus`).
+  [`@directus/presence`](./packages/presence) is a small browser client for it: room membership, focus, colours and
+  initials as subscribable state. The app adds the field helper that reports focus and blur (the theatre example's
+  `PresenceField`). Directus gives a field to one member at a time, and sends user ids only, so the client fetches names
+  from `/users/:id` under the viewer's permissions.
+- **Collection rooms** are one of two changes this makes to the server: upstream only joins `item: null` on a singleton.
+  This fork also allows it on any collection the user has some read access to, for presence only: no pending changes,
+  and saves and deletes of the collection's items leave the room alone.
+- **Message order** is the other: a node handles each client's collab messages one at a time, so a focus, which waits on
+  permission checks, can't be overtaken by the release sent after it and left stuck.
 - **Node ↔ node:** a new iroh ALPN, `directus/presence/0`. Every few seconds each node sends its peers a heartbeat with
   its local members per room: user display name, colour and focused field. Nodes merge remote members into their rooms
   as remote clients, and a remote member that misses three heartbeats is dropped. Nothing is agreed or stored, so a
@@ -155,16 +162,16 @@ Presence extends it rather than replacing it:
    unit tests and three local instances (`node api/scripts/network-harness.mjs`): a row created on B reaches A and C; an
    edit on C to B's row is forwarded to B and comes back to A and C; with B stopped the edit is queued and lands when B
    returns; deletes propagate; the owner stays B everywhere; log counts stay put after convergence.
-3. ⬜ Presence: `@directus/presence` against one node's collab WebSocket, used in the theatre example (initials on the
+3. ✅ Presence: `@directus/presence` against one node's collab WebSocket, used in the theatre example (initials on the
    shows page, coloured outlines and initials under focused fields).
 4. ✅ Presence between nodes over `directus/presence/0`. `api/src/presence`, enabled with `PRESENCE_ENABLED`,
    `PRESENCE_PEERS` (EndpointIds or tickets; the allowlist) and `PRESENCE_INTERVAL` (ms, default 3000), on the shared
    iroh endpoint. Each node dials every peer and sends its heartbeat on that connection; a heartbeat is the sender's
    whole state, so a room it stops listing empties at once, and a silent peer is dropped after three missed beats or
    when its connection closes. Remote members show in collab rooms as `join`, `leave` and `focus` like local ones, with
-   `remote` (the node id) and `name` set, and never enter the KV store. For now a node shares only rooms on collections
-   with a synced field, with every peer alike; per-peer read checks wait for step 2. Two-node check:
-   `node api/scripts/presence-harness.mjs`.
+   `remote` (the node id) and `name` set (first and last name, else "Member", never the email address), and never enter
+   the KV store. For now a node shares only rooms on collections with a synced field, with every peer alike; per-peer
+   read checks wait for step 2. Two-node check: `node api/scripts/presence-harness.mjs`.
 5. ⬜ Replication over iroh (`directus/sync/0`).
 6. ⬜ The Tauri app with Directus as a sidecar; then a public read gateway; then per-field last-writer-wins for co-owned
    rows.

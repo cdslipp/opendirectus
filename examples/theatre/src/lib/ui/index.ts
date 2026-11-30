@@ -7,5 +7,7 @@ export { default as DetailHeader } from './DetailHeader.svelte';
 export { default as ListRow } from './ListRow.svelte';
 export { default as MetaRow } from './MetaRow.svelte';
 export { default as PageHeader } from './PageHeader.svelte';
+export { default as PresenceBadges } from './PresenceBadges.svelte';
+export { default as PresenceField } from './PresenceField.svelte';
 export { default as RowLink } from './RowLink.svelte';
 export { default as SectionHeader } from './SectionHeader.svelte';

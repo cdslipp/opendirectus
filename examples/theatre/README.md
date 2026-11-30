@@ -11,7 +11,8 @@ loop in one place:
   running Directus on every dev start and build, and regenerates them while `vite dev` runs when the schema changes;
 - `@directus/local-first` runs `migrate`, `pull`, `write` and `push` against SQLite in a web worker
   ([LOCAL_FIRST_SYNC.md](../../LOCAL_FIRST_SYNC.md));
-- permissions decide which rows arrive: a guest sees published shows only, a signed-in member sees drafts too.
+- permissions decide which rows arrive: a guest sees published shows only, a signed-in member sees drafts too;
+- `@directus/presence` shows signed-in members who else is here ([NETWORK_NODES.md](../../NETWORK_NODES.md#presence)).
 
 ## Layout
 
@@ -27,6 +28,7 @@ examples/theatre/
     lib/db/worker.ts   the SQLite web worker (sqlite-wasm, OPFS SAH pool VFS)
     lib/db/client.ts   main-thread SqlDriver that talks to the worker, plus createSync
     lib/auth.ts        Directus login, token kept for offline use
+    lib/presence.svelte.ts  presence rooms as Svelte state
 ```
 
 ## Data model
@@ -49,20 +51,35 @@ field below is flagged `sync: ["app"]` unless marked _server only_.
 | Role     | Reads                                                                  | Writes                                                           |
 | -------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | Public   | venues, people; shows, credits and performances of **published** shows | nothing                                                          |
-| `member` | everything, drafts included                                            | update shows; create, update and delete credits and performances |
+| `member` | everything, drafts included; users' first and last names               | update shows; create, update and delete credits and performances |
 
-`email` and `budget` are never synced to anyone, whatever their role: they're not flagged.
+People's `email` and shows' `budget` are never synced to anyone, whatever their role: they're not flagged.
+
+## Presence
+
+Signed-in members see each other's initials on the shows page and on a show's page. While someone is in the title,
+description or new performance notes, everyone else with that form open sees it outlined in their colour, with their
+initials underneath. Guests have no WebSocket access, so nothing happens for them.
+
+It runs on Directus' collaborative editing WebSocket. `setup.sh` turns on the `collaborative_editing_enabled` setting,
+lets members read users' first and last names (not their email addresses), and adds the `performances` alias to what
+members may read and update on shows (the new performance form reports its focus there). An instance set up before
+presence needs `setup.sh --reset`.
+
+Directus gives a field to one person at a time, and a field you leave (another window included) is no longer yours.
 
 ## Run it
 
 ```sh
-pnpm --filter @directus/api build && pnpm --filter @directus/local-first build   # from the repo root, once
-examples/theatre/directus/setup.sh     # fresh local Directus with schema, seed data and a member user
+pnpm --filter @directus/api build   # from the repo root, once
+pnpm --filter @directus/local-first --filter @directus/presence build
+examples/theatre/directus/setup.sh     # fresh local Directus with schema, seed data and two member users
 examples/theatre/directus/start.sh     # API on http://localhost:8056
 pnpm --filter theatre dev              # app on http://localhost:5173
 ```
 
-Sign in as `member@example.com` / `member-password`, or browse as a guest.
+Sign in as `member@example.com` / `member-password` (and, in another browser or a private window, `member2@example.com`
+/ `member2-password`), or browse as a guest.
 
 ## The schema comes from the running Directus
 
