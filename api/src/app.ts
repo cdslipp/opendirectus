@@ -75,6 +75,7 @@ import rateLimiter from './middleware/rate-limiter-ip.js';
 import requestCounter from './middleware/request-counter.js';
 import sanitizeQuery from './middleware/sanitize-query.js';
 import schema from './middleware/schema.js';
+import { forwardingRouter } from './network/forward.js';
 import metricsSchedule from './schedules/metrics.js';
 import projectSchedule from './schedules/project.js';
 import retentionSchedule from './schedules/retention.js';
@@ -340,7 +341,8 @@ export default async function createApp(): Promise<express.Application> {
 	app.use('/files', filesRouter);
 	app.use('/flows', flowsRouter);
 	app.use('/folders', foldersRouter);
-	app.use('/items', itemsRouter);
+	// Writes to rows another node owns go to that node; everything else falls through
+	app.use('/items', forwardingRouter(), itemsRouter);
 	app.use('/local-first', localFirstRouter);
 
 	if (toBoolean(env['MCP_ENABLED']) === true) {

@@ -13,6 +13,14 @@ vi.mock('../database/index.js');
 vi.mock('../services/items.js');
 vi.mock('../permissions/lib/fetch-permissions.js');
 vi.mock('../permissions/lib/fetch-policies.js');
+const owners = new Map<string, string>();
+
+vi.mock('./node.js', () => ({
+	nodeId: async () => 'self',
+	ownersOf: async (_knex: unknown, _collection: string, requested: string[]) =>
+		new Map(requested.filter((key) => owners.has(key)).map((key) => [key, owners.get(key)!])),
+}));
+
 vi.mock('../utils/get-secret.js', () => ({ getSecret: () => 'a-secret-of-at-least-thirty-two-bytes' }));
 
 const schema = {
@@ -115,6 +123,24 @@ const titles = (page: RowsPage) => page.items.map((item) => item['title']);
 const scannedTo = (page: RowsPage) => (page.next === null ? null : decodeCursor(page.next, 'app', 'articles'));
 
 describe('readRows', () => {
+	test("with `owner`, only the rows that node owns; a row without an owner is this node's", async () => {
+		owners.clear();
+		owners.set(keys[1]!, 'peer');
+		owners.set(keys[3]!, 'peer');
+		owners.set(keys[4]!, 'other');
+
+		const peer = await readRows('app', 'articles', { owner: 'peer', limit: '10' }, context);
+		const self = await readRows('app', 'articles', { owner: 'self', limit: '10' }, context);
+
+		expect(titles(peer)).toEqual(['Article 1', 'Article 3']);
+		expect(titles(self)).toEqual(['Article 0', 'Article 2']);
+
+		// The cursor still follows every key scanned
+		expect(scannedTo(peer)).toBe(keys[4]);
+
+		await expect(readRows('app', 'articles', { owner: '' }, context)).rejects.toThrow(InvalidQueryError);
+	});
+
 	test('pages uuid keys in order, with the projected fields', async () => {
 		const result = await pages('2');
 

@@ -1,0 +1,22 @@
+# directus_network_outbox isn't surfaced in the app, nor accessible from the API
+table: directus_network_outbox
+
+fields:
+  - collection: directus_network_outbox
+    field: id
+  - collection: directus_network_outbox
+    field: owner
+  - collection: directus_network_outbox
+    field: collection
+  - collection: directus_network_outbox
+    field: action
+  - collection: directus_network_outbox
+    field: item_key
+  - collection: directus_network_outbox
+    field: payload
+  - collection: directus_network_outbox
+    field: user
+  - collection: directus_network_outbox
+    field: created_at
+  - collection: directus_network_outbox
+    field: error

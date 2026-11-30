@@ -94,7 +94,10 @@ export function registerSyncLogHooks(): void {
 		enqueue(meta, toArray(meta['keys'] ?? meta['payload']), 'delete', context),
 	);
 
-	/** Only the owner accepts writes to a row; step 2 of NETWORK_NODES.md forwards them instead. */
+	/**
+	 * Only the owner accepts writes to a row. REST writes to a row a configured peer owns are
+	 * forwarded before they get here (`network/forward.ts`); this refuses the rest.
+	 */
 	const assertOwned = async (
 		collection: string,
 		keys: unknown[],
