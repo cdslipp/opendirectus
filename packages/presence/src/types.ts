@@ -1,8 +1,11 @@
 export type User = {
 	id: string;
-	/** First and last name, else "Member" (also while the name is being fetched) */
+	/**
+	 * First and last name, or the display name another node sent; else "Member" (also while the name is
+	 * being fetched)
+	 */
 	name: string;
-	/** One or two letters for a badge, from the first and last name, else "M" */
+	/** One or two letters for a badge, from the first and last of the name, else "M" */
 	initials: string;
 };
 

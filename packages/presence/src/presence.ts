@@ -1,11 +1,20 @@
 import { PRESENCE_COLORS, type PresenceColor } from './colors.js';
-import type { ClientMessage, RoomMessage, ServerMessage } from './protocol.js';
+import type { ClientMessage, RoomMessage, RoomUser, ServerMessage } from './protocol.js';
 import type { Presence, PresenceOptions, PresenceSocket, Room, RoomState } from './types.js';
-import { createUsers } from './users.js';
+import { createUsers, toRemoteUser } from './users.js';
 
 /** Reconnect delays double from the first to the last of these, in ms */
 const MIN_DELAY = 1000;
 const MAX_DELAY = 30_000;
+
+type RoomMember = {
+	user: string;
+	color: PresenceColor;
+	/** On another node */
+	remote: boolean;
+	/** The display name a remote member came with */
+	name: string | null;
+};
 
 type RoomEntry = {
 	collection: string;
@@ -18,7 +27,7 @@ type RoomEntry = {
 	/** The server's id for the room, once joined; everything below belongs to that membership */
 	id: string | null;
 	connection: string | null;
-	members: Map<string, { user: string; color: PresenceColor; remote: boolean }>;
+	members: Map<string, RoomMember>;
 	focuses: Map<string, string>;
 	/** The focus the server was last told */
 	sent: string | null;
@@ -208,12 +217,12 @@ export function createPresence(options: PresenceOptions): Presence {
 			room.joining = false;
 			room.id = message.room;
 			room.connection = message.connection;
-			room.members = new Map(message.users.map((user) => [user.connection, member(user)]));
+			room.members = new Map(message.users.map((user) => [user.connection, toMember(user)]));
 			room.focuses = new Map(Object.entries(message.focuses));
 			room.sent = room.focuses.get(message.connection) ?? null;
 			color ??= room.members.get(message.connection)?.color ?? null;
 
-			for (const member of room.members.values()) users.request(member.user);
+			for (const member of room.members.values()) lookUp(member);
 
 			changed(room);
 			return;
@@ -225,8 +234,8 @@ export function createPresence(options: PresenceOptions): Presence {
 
 		switch (message.action) {
 			case 'join':
-				room.members.set(message.connection, member(message));
-				users.request(message.user);
+				room.members.set(message.connection, toMember(message));
+				lookUp(room.members.get(message.connection)!);
 				break;
 			case 'leave':
 				room.members.delete(message.connection);
@@ -246,6 +255,11 @@ export function createPresence(options: PresenceOptions): Presence {
 		}
 
 		changed(room);
+	}
+
+	/** Fetch a local member's name; a remote member's came with them */
+	function lookUp(member: RoomMember): void {
+		if (!member.remote) users.request(member.user);
 	}
 
 	function join(room: RoomEntry): void {
@@ -307,7 +321,7 @@ export function createPresence(options: PresenceOptions): Presence {
 
 				return {
 					uid,
-					user: users.get(member.user),
+					user: member.remote ? toRemoteUser(member.user, member.name) : users.get(member.user),
 					color: PRESENCE_COLORS[member.color],
 					focus: self ? ownFocus(room) : (room.focuses.get(uid) ?? null),
 					self,
@@ -403,8 +417,8 @@ export function createPresence(options: PresenceOptions): Presence {
 	};
 }
 
-function member({ user, color, remote }: { user: string; color: PresenceColor; remote?: string }) {
-	return { user, color, remote: remote !== undefined };
+function toMember({ user, color, remote, name }: RoomUser): RoomMember {
+	return { user, color, remote: remote !== undefined, name: name ?? null };
 }
 
 /** Directus may send an item key back as a string or a number */

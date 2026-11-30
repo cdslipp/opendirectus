@@ -13,6 +13,9 @@ import { DEFAULT_PRESENCE_ALPN, type PresenceHeartbeat, type PresenceRoom } from
 export { remoteMembers } from './lib/remote-members.js';
 export * from './types.js';
 
+/** The name of a member who has none */
+const ANONYMOUS = 'Member';
+
 let mesh: PresenceMesh | undefined;
 let timer: NodeJS.Timeout | undefined;
 
@@ -113,7 +116,7 @@ async function localRooms(): Promise<PresenceRoom[]> {
 			members: local.map((client) => ({
 				uid: String(client.uid),
 				user: client.accountability.user!,
-				name: names.get(client.accountability.user!) ?? null,
+				name: names.get(client.accountability.user!) ?? ANONYMOUS,
 				color: client.color,
 				field: focuses[client.uid] ?? null,
 			})),
@@ -144,14 +147,20 @@ function isSynced(schema: SchemaOverview, collection: string): boolean {
 	return Object.values(schema.collections[collection]?.fields ?? {}).some((field) => field.sync?.length > 0);
 }
 
+/**
+ * The name each user goes by on other nodes: first and last name, else "Member". It leaves this node,
+ * so it's never made from anything else, an email address least of all.
+ */
 async function displayNames(users: string[]): Promise<Map<string, string>> {
-	const rows: { id: string; first_name: string | null; last_name: string | null; email: string | null }[] =
-		await getDatabase()
-			.select('id', 'first_name', 'last_name', 'email')
-			.from('directus_users')
-			.whereIn('id', [...new Set(users)]);
+	const rows: { id: string; first_name: string | null; last_name: string | null }[] = await getDatabase()
+		.select('id', 'first_name', 'last_name')
+		.from('directus_users')
+		.whereIn('id', [...new Set(users)]);
 
 	return new Map(
-		rows.map((row) => [row.id, [row.first_name, row.last_name].filter(Boolean).join(' ') || row.email || row.id]),
+		rows.map((row) => {
+			const names = [row.first_name, row.last_name].map((name) => name?.trim()).filter(Boolean);
+			return [row.id, names.join(' ') || ANONYMOUS];
+		}),
 	);
 }

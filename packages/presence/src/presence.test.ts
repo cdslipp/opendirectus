@@ -273,6 +273,48 @@ describe('rooms', () => {
 		]);
 	});
 
+	test('shows the name a member on another node came with, without looking them up', async () => {
+		const fetch = fakeUsers({ u3: { first_name: 'Local', last_name: 'Namesake' } });
+		const { socket, member } = await joined({ fetch });
+		const message = init('r1', '1');
+
+		socket.receive({
+			...message,
+			users: [
+				message.users[0],
+				{ user: 'u3', connection: 'node:a', color: 'red', remote: 'node', name: 'Grace Brewster Hopper' },
+			],
+		});
+
+		socket.receive({
+			type: 'collab',
+			action: 'join',
+			room: 'r1',
+			user: 'u4',
+			connection: 'node:b',
+			color: 'green',
+			remote: 'node',
+			name: 'Ada',
+		});
+
+		await settle();
+
+		expect(member('node:a').user).toEqual({ id: 'u3', name: 'Grace Brewster Hopper', initials: 'GH' });
+		expect(member('node:b').user).toEqual({ id: 'u4', name: 'Ada', initials: 'A' });
+
+		const asked = fetch.mock.calls.map(([url]) => String(url));
+		expect(asked.filter((url) => /u3|u4/.test(url))).toEqual([]);
+	});
+
+	test.each([null, '', '  ', undefined])('shows "Member" for a member on another node named %j', async (name) => {
+		const { socket, member } = await joined();
+		const remote = { user: 'u3', connection: 'node:a', color: 'red', remote: 'node', name };
+
+		socket.receive({ type: 'collab', action: 'join', room: 'r1', ...remote });
+
+		expect(member('node:a').user).toEqual({ id: 'u3', name: 'Member', initials: 'M' });
+	});
+
 	test('asks for each user once, with the token, across rooms', async () => {
 		const fetch = fakeUsers({ u1: { first_name: 'Demo' } });
 		const { presence, socket } = await joined({ fetch });

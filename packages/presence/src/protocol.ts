@@ -19,12 +19,14 @@ export type ClientMessage =
 	| { type: 'collab'; action: 'focus'; room: string; field: string | null };
 
 /** A member as `init` and `join` describe one */
-type RoomUser = {
+export type RoomUser = {
 	user: string;
 	connection: string;
 	color: PresenceColor;
 	/** Set when the member is on another node: that node's id */
 	remote?: string;
+	/** The display name that node chose for them, as their user id may mean nothing here */
+	name?: string | null;
 };
 
 export type RoomMessage =

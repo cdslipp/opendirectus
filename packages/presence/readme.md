@@ -24,7 +24,8 @@ presence.close(); // signing out
   expired token in place, and reconnects with a delay doubling from 1 to 30 seconds, rejoining its rooms.
 - **Signed out:** when `token` gives `null` no socket is opened, rooms stay empty, and the next subscribe asks again.
 - **Names:** Directus sends user ids only, so each user is fetched once from `/users/:id?fields=first_name,last_name`.
-  Email addresses are never asked for. A user without a name, or one you may not read, is "Member" (`M`).
+  Email addresses are never asked for. A user without a name, or one you may not read, is "Member" (`M`). A member on
+  another node isn't looked up: they show under the display name that node sent, else "Member".
 - **Colours:** Directus picks one per member and room; `color` is its CSS value from the exported `PRESENCE_COLORS`.
 - **Focus** is exclusive in Directus: one member per field. While someone else is in your field your focus is held back,
   and claimed when they leave it. That holds between the clients of one node; a member on another node (shared over

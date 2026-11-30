@@ -169,9 +169,9 @@ Presence extends it rather than replacing it:
    iroh endpoint. Each node dials every peer and sends its heartbeat on that connection; a heartbeat is the sender's
    whole state, so a room it stops listing empties at once, and a silent peer is dropped after three missed beats or
    when its connection closes. Remote members show in collab rooms as `join`, `leave` and `focus` like local ones, with
-   `remote` (the node id) and `name` set, and never enter the KV store. For now a node shares only rooms on collections
-   with a synced field, with every peer alike; per-peer read checks wait for step 2. Two-node check:
-   `node api/scripts/presence-harness.mjs`.
+   `remote` (the node id) and `name` set (first and last name, else "Member", never the email address), and never enter
+   the KV store. For now a node shares only rooms on collections with a synced field, with every peer alike; per-peer
+   read checks wait for step 2. Two-node check: `node api/scripts/presence-harness.mjs`.
 5. ⬜ Replication over iroh (`directus/sync/0`).
 6. ⬜ The Tauri app with Directus as a sidecar; then a public read gateway; then per-field last-writer-wins for co-owned
    rows.
