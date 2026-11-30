@@ -95,8 +95,11 @@ Presence extends it rather than replacing it:
 
 ## Order of work
 
-1. ⬜ Ownership plus per-origin log: `directus_sync_rows`, `origin` on the log, the replication accountability,
-   per-origin `changes`. Two local Directus processes in tests.
+1. ✅ Ownership plus per-origin log: `directus_sync_rows`, `origin` on the log, the replication accountability,
+   per-origin `changes`. Built: `api/src/local-first/node.ts` (`nodeId()`: the iroh `EndpointId`, else an id generated
+   once in `directus_sync_node`), `accountability.replication = { origin }` set by `replicationItemsService()` in
+   `hooks.ts`, and one filter hook that refuses local writes to rows owned elsewhere (forwarding replaces it in step 2).
+   Verified with unit tests and one local instance; the two-process test comes with step 2.
 2. ⬜ Node-to-node replication over HTTP, with write forwarding to the owner. Two or three local instances.
 3. ⬜ Presence: `@directus/presence` against one node's collab WebSocket, used in the theatre example (initials on the
    shows page, coloured outlines and initials under focused fields).

@@ -12,3 +12,5 @@ fields:
     field: action
   - collection: directus_sync_log
     field: timestamp
+  - collection: directus_sync_log
+    field: origin

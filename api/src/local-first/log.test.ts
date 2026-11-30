@@ -1,6 +1,7 @@
 import knex, { type Knex } from 'knex';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { down, up } from '../database/migrations/20261129A-add-sync-log.js';
+import * as ownership from '../database/migrations/20261129B-add-sync-ownership.js';
 import { SyncLog } from './log.js';
 
 let db: Knex;
@@ -9,10 +10,12 @@ let log: SyncLog;
 beforeEach(async () => {
 	db = knex({ client: 'sqlite3', connection: { filename: ':memory:' }, useNullAsDefault: true });
 	await up(db);
-	log = new SyncLog(db);
+	await ownership.up(db);
+	log = new SyncLog(db, 'self');
 });
 
 afterEach(async () => {
+	await ownership.down(db);
 	await down(db);
 	await db.destroy();
 });
@@ -82,5 +85,44 @@ describe('SyncLog', () => {
 		await log.append('articles', '1', 'upsert');
 
 		expect(await log.changesSince(0, [], 10)).toEqual({ entries: [], more: false });
+	});
+
+	test('append records this node as the origin unless given another', async () => {
+		expect(await log.append('articles', '1', 'upsert')).toMatchObject({ origin: 'self' });
+		expect(await log.append('articles', '2', 'upsert', 'peer')).toMatchObject({ origin: 'peer' });
+
+		const { entries } = await log.changesSince(0, ['articles'], 10);
+		expect(entries.map((entry) => entry.origin)).toEqual(['self', 'peer']);
+	});
+
+	test('changesSince and head with an origin read only that origin, its latest seq per key', async () => {
+		await log.append('articles', '1', 'upsert', 'peer'); // 1
+		await log.append('articles', '2', 'upsert'); // 2
+		await log.append('articles', '1', 'upsert'); // 3, self, newer than peer's
+		await log.append('articles', '3', 'upsert', 'peer'); // 4
+
+		const peer = await log.changesSince(0, ['articles'], 10, 'peer');
+
+		expect(peer.entries.map(({ seq, key }) => ({ seq, key }))).toEqual([
+			{ seq: 1, key: '1' },
+			{ seq: 4, key: '3' },
+		]);
+
+		const self = await log.changesSince(0, ['articles'], 10, 'self');
+		expect(self.entries.map((entry) => entry.seq)).toEqual([2, 3]);
+
+		expect(await log.head(undefined, 'peer')).toBe(4);
+		expect(await log.head(undefined, 'self')).toBe(3);
+		expect(await log.head(undefined, 'other')).toBe(0);
+	});
+
+	test("entries logged before origins existed are this node's", async () => {
+		await db('directus_sync_log').insert({ collection: 'articles', item_key: '1', action: 'upsert', origin: null });
+		await log.append('articles', '2', 'upsert', 'peer');
+
+		const self = await log.changesSince(0, ['articles'], 10, 'self');
+		expect(self.entries.map(({ key, origin }) => ({ key, origin }))).toEqual([{ key: '1', origin: 'self' }]);
+		expect(await log.head(undefined, 'self')).toBe(1);
+		expect((await log.changesSince(0, ['articles'], 10, 'peer')).entries.map((entry) => entry.key)).toEqual(['2']);
 	});
 });
