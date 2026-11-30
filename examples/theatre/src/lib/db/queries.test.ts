@@ -1,10 +1,11 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { type LocalSchema, migrate, type SqlDriver, toRow } from '@directus/local-first';
+import { hashSchema, migrate, projectSchema, type SqlDriver, toRow } from '@directus/local-first';
 import { beforeEach, describe, expect, test } from 'vitest';
-import generated from './generated/schema.json';
+import snapshot from '../../../directus/snapshot.json';
 import * as queries from './queries';
 
-const schema = generated.schema as LocalSchema;
+// The schema the backend is set up from, so the tests need no running Directus.
+const { schema } = projectSchema(snapshot as unknown as Parameters<typeof projectSchema>[0], 'app');
 
 let db: SqlDriver;
 
@@ -31,7 +32,7 @@ beforeEach(async () => {
 		},
 	};
 
-	await migrate(db, schema, generated.schema_hash);
+	await migrate(db, schema, await hashSchema(schema));
 
 	await seed('venues', { id: 'v1', name: 'Grand', slug: 'grand', city: 'Halifax', capacity: 500 });
 	await seed('venues', { id: 'v2', name: 'Annex', slug: 'annex', city: 'Halifax', capacity: 80 });

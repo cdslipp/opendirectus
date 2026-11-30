@@ -102,9 +102,20 @@ How the server builds a page:
 4. A projected field the user can't read is sent as `null`.
 
 `permissions_hash` covers the other kind of revocation: a policy change that hides rows nobody wrote to. When it differs
-from the hash the client stored, the client resyncs every collection in the target. `schema_hash` works the same way for
-schema changes: the client regenerates nothing at runtime. It runs `migrate()` against the schema it was built with, and
-a mismatch means the app itself needs an update.
+from the hash the client stored, the client resyncs every collection in the target.
+
+`schema_hash` is the target's current schema. The client regenerates nothing at runtime: it runs `migrate()` against the
+schema it was built with. When the server's hash differs, `pull` **keeps syncing** and reports `schemaChanged: true`, so
+the app can say an update is available. That's safe because rows are always stored through the client's own projection:
+
+- The server only sends what this user may read, whatever either schema says, so a newer schema can't widen access.
+- An additive change (a new field or collection) is ignored: unknown fields and collections are skipped, and they arrive
+  with the next build, whose `migrate()` resyncs the tables it changes.
+- A field the server dropped or stopped syncing is missing from the items, so it's stored as `NULL` locally until the
+  next build drops the column.
+
+In development the app's Vite plugin regenerates the schema as soon as the hash changes (see
+[LOCAL_FIRST_SCHEMA.md](./LOCAL_FIRST_SCHEMA.md#generated-output)), so a mismatch there lasts one reload.
 
 **Existence leak, accepted:** in a collection the user can read, a `delete` for a row they never saw tells them that
 some key changed. Keys are usually UUIDs and carry no data. If a collection's keys are sensitive (say, emails as primary
@@ -196,6 +207,7 @@ const sync = createSync({ db, schema, url: PUBLIC_DIRECTUS_URL, token: () => aut
 await sync.write('notes', 'create', crypto.randomUUID(), { title: 'Offline' }); // local row + _outbox entry
 await sync.push(); // replay the outbox through the items API
 await sync.pull(); // loop GET …/changes until more = false; upsert / delete rows; store cursor in _meta
+// -> { initial, changes, deletes, resynced, schemaChanged }
 ```
 
 - **Pull** applies a page in one transaction: upsert rows (`INSERT … ON CONFLICT DO UPDATE`), delete rows, then store

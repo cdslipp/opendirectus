@@ -30,19 +30,12 @@ export type PullReport = {
 	deletes: number;
 	/** The user's permissions changed: every cursor was deleted, so pull again to resync */
 	resynced: boolean;
+	/**
+	 * The server's schema for the target differs from the one this app was built with. Syncing
+	 * goes on for the fields both have; a new build picks up the rest.
+	 */
+	schemaChanged: boolean;
 };
-
-/** The server's schema for the target is not the one this app was built with: the app needs an update. */
-export class SchemaMismatchError extends Error {
-	override name = 'SchemaMismatchError';
-
-	constructor(
-		readonly localHash: string,
-		readonly serverHash: string,
-	) {
-		super(`The server's schema (${serverHash}) differs from the local one (${localHash}): the app needs an update`);
-	}
-}
 
 type Change = { collection: string; key: string } & (
 	| { action: 'upsert'; item: Item }
@@ -119,14 +112,18 @@ export function createSync(options: SyncOptions): Sync {
 	/**
 	 * One request to the change feed, from `since` or for the head `seq` without it. Resolves
 	 * to `null` when the user's permissions changed, after deleting every cursor.
+	 *
+	 * A server schema that differs from ours doesn't stop the pull: rows are stored through the
+	 * local projection, so a collection or field we don't know is skipped, and a field the server
+	 * dropped stays `NULL`. The server only ever sends what this user may read.
 	 */
-	async function getChanges(localHash: string, since?: number): Promise<ChangesPage | null> {
+	async function getChanges(localHash: string, report: PullReport, since?: number): Promise<ChangesPage | null> {
 		const page = await get<ChangesPage>(
 			`${targetPath}/changes`,
 			since === undefined ? {} : { since: String(since), limit: String(pageSize) },
 		);
 
-		if (page.schema_hash !== localHash) throw new SchemaMismatchError(localHash, page.schema_hash);
+		if (page.schema_hash !== localHash) report.schemaChanged = true;
 
 		const stored = await readMeta(db, 'permissions_hash');
 		const permissionsChanged = stored !== null && stored !== page.permissions_hash;
@@ -228,7 +225,7 @@ export function createSync(options: SyncOptions): Sync {
 	}
 
 	async function run(): Promise<PullReport> {
-		const report: PullReport = { initial: [], changes: 0, deletes: 0, resynced: false };
+		const report: PullReport = { initial: [], changes: 0, deletes: 0, resynced: false, schemaChanged: false };
 
 		if (collections.size === 0) return report;
 
@@ -241,7 +238,7 @@ export function createSync(options: SyncOptions): Sync {
 
 		if (missing.length > 0) {
 			// Read the head before the rows: a write that lands while paging comes after it.
-			const head = await getChanges(localHash);
+			const head = await getChanges(localHash, report);
 
 			if (!head) return { ...report, resynced: true };
 
@@ -260,7 +257,7 @@ export function createSync(options: SyncOptions): Sync {
 		let since = Math.min(...cursors);
 
 		for (;;) {
-			const page = await getChanges(localHash, since);
+			const page = await getChanges(localHash, report, since);
 
 			if (!page) return { ...report, resynced: true };
 

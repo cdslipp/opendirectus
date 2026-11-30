@@ -4,16 +4,31 @@ Generates local-first SQLite schemas and TypeScript types from a Directus schema
 `directus_fields.sync` setting names the targets (such as `app` or `admin`) whose local database gets that column. See
 [LOCAL_FIRST_SCHEMA.md](../../LOCAL_FIRST_SCHEMA.md) for the rules.
 
+## Vite plugin
+
+```ts
+// vite.config.ts
+import { localFirst } from '@directus/local-first/vite';
+
+export default defineConfig({ plugins: [localFirst({ target: 'app', out: 'src/lib/db/generated' }), sveltekit()] });
+```
+
+Generates the files from the running Directus on every dev start and build (a build fails when Directus can't be
+reached), and regenerates them while the dev server runs whenever the target's `schema_hash` changes (polled every
+`interval` ms, default 3000). `url` and `token` default to `PUBLIC_DIRECTUS_URL` and `DIRECTUS_TOKEN` from the app's
+`.env`. The generated files are never committed.
+
 ## CLI
 
 ```sh
 DIRECTUS_TOKEN=… directus-local-first --target app --out src/lib/db/generated \
-  ( --url https://cms.example.org  |  --snapshot ./directus/snapshot.json )
+  [ --url https://cms.example.org  |  --snapshot ./directus/snapshot.json ]
   [--check]
 ```
 
-`--url` sends the token in `DIRECTUS_TOKEN` (or `--token`, which overrides it) as a Bearer token. Prefer the environment
-variable: it keeps the token out of argv and shell history.
+`--url` (default `$PUBLIC_DIRECTUS_URL`) sends the token in `DIRECTUS_TOKEN` (or `--token`, which overrides it) as a
+Bearer token. Prefer the environment variable: it keeps the token out of argv and shell history. `--snapshot` is for
+offline use or CI from a file.
 
 Writes `schema.json` (the projected schema and its hash), `schema.ts` and `schema.sql`, only when their content changed.
 `--check` writes nothing and exits 1 if any file would change. Projection errors exit 1; warnings are printed.
@@ -29,7 +44,7 @@ const ts = emitTypeScript(schema, hash);
 const sql = emitSqlite(schema, hash);
 ```
 
-Everything but the CLI is isomorphic: it runs in Node and in the browser.
+Everything but the CLI and the Vite plugin is isomorphic: it runs in Node and in the browser.
 
 ## Sync
 

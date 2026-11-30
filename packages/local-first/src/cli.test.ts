@@ -228,6 +228,21 @@ describe('parseOptions', () => {
 		});
 	});
 
+	test('defaults the url and token to PUBLIC_DIRECTUS_URL and DIRECTUS_TOKEN', () => {
+		const env = { PUBLIC_DIRECTUS_URL: 'https://env', DIRECTUS_TOKEN: 'env-token' };
+
+		expect(parseOptions(['--target', 'app', '--out', 'gen'], env).source).toEqual({
+			kind: 'url',
+			url: 'https://env',
+			token: 'env-token',
+		});
+
+		expect(parseOptions(['--target', 'app', '--out', 'gen', '--snapshot', 's.json'], env).source).toEqual({
+			kind: 'snapshot',
+			path: 's.json',
+		});
+	});
+
 	test.each([
 		[['--out', 'gen', '--snapshot', 's.json'], '--target is required'],
 		[['--target', 'App', '--out', 'gen', '--snapshot', 's.json'], '--target must match'],

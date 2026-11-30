@@ -8,6 +8,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 dir="${THEATRE_DIR:-$here}"
 env="$dir/.env"
 
+# The app's own .env (examples/theatre/.env), for the default instance only: the Vite plugin and
+# `pnpm check` generate the app's schema from this Directus with it. DIRECTUS_TOKEN has no PUBLIC_
+# prefix, so SvelteKit never exposes it to the browser; it's the static admin token write_env sets.
+app_env="$here/../.env"
+if [[ -z "${THEATRE_DIR:-}" && ! -e "$app_env" ]]; then
+	printf 'PUBLIC_DIRECTUS_URL=http://localhost:%s\nDIRECTUS_TOKEN=theatre-admin-token\n' "${THEATRE_PORT:-8056}" >"$app_env"
+	echo "wrote $app_env"
+fi
+
 if [[ "${1:-}" == --reset ]]; then rm -rf "$dir/data.db" "$dir/uploads"; fi
 if [[ -e "$dir/data.db" ]]; then
 	echo "$dir/data.db exists, nothing to do (setup.sh --reset starts over)"

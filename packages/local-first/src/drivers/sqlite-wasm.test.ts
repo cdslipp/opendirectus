@@ -52,7 +52,13 @@ describe('fromSqliteWasm', () => {
 	test('brings the database up to the schema and pulls the initial rows', async () => {
 		const report = await sync().pull();
 
-		expect(report).toEqual({ initial: ['articles', 'authors'], changes: 0, deletes: 0, resynced: false });
+		expect(report).toEqual({
+			initial: ['articles', 'authors'],
+			changes: 0,
+			deletes: 0,
+			resynced: false,
+			schemaChanged: false,
+		});
 
 		expect(await rows('articles')).toEqual([
 			{ id: 1, title: 'Article 1', published: 1, tags: '["a"]' },
@@ -82,7 +88,7 @@ describe('fromSqliteWasm', () => {
 
 		const report = await sync().pull();
 
-		expect(report).toEqual({ initial: [], changes: 2, deletes: 1, resynced: false });
+		expect(report).toEqual({ initial: [], changes: 2, deletes: 1, resynced: false, schemaChanged: false });
 
 		expect((await rows('articles')).map((row) => row['title'])).toEqual([
 			'Article 1',
