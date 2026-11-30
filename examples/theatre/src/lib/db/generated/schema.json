@@ -1,0 +1,315 @@
+{
+	"schema_hash": "14af8bc59d466718ad1a138c518d4a3b3c87fb7957855882411133e365f48c83",
+	"schema": {
+		"version": 1,
+		"target": "app",
+		"collections": [
+			{
+				"collection": "people",
+				"primary": "id",
+				"singleton": false,
+				"fields": [
+					{
+						"field": "id",
+						"type": "uuid",
+						"nullable": false,
+						"primary": true,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "bio",
+						"type": "text",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "full_name",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "pronouns",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "slug",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					}
+				]
+			},
+			{
+				"collection": "performances",
+				"primary": "id",
+				"singleton": false,
+				"fields": [
+					{
+						"field": "id",
+						"type": "uuid",
+						"nullable": false,
+						"primary": true,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "notes",
+						"type": "text",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "show",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": {
+							"collection": "shows",
+							"field": "id"
+						}
+					},
+					{
+						"field": "sold_out",
+						"type": "boolean",
+						"nullable": false,
+						"primary": false,
+						"default": false,
+						"references": null
+					},
+					{
+						"field": "starts_at",
+						"type": "dateTime",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "venue",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": {
+							"collection": "venues",
+							"field": "id"
+						}
+					}
+				]
+			},
+			{
+				"collection": "show_credits",
+				"primary": "id",
+				"singleton": false,
+				"fields": [
+					{
+						"field": "id",
+						"type": "uuid",
+						"nullable": false,
+						"primary": true,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "billing_order",
+						"type": "integer",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "department",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "person",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": {
+							"collection": "people",
+							"field": "id"
+						}
+					},
+					{
+						"field": "role",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "show",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": {
+							"collection": "shows",
+							"field": "id"
+						}
+					}
+				]
+			},
+			{
+				"collection": "shows",
+				"primary": "id",
+				"singleton": false,
+				"fields": [
+					{
+						"field": "id",
+						"type": "uuid",
+						"nullable": false,
+						"primary": true,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "closing_date",
+						"type": "date",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "description",
+						"type": "text",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "opening_date",
+						"type": "date",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "slug",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "status",
+						"type": "string",
+						"nullable": false,
+						"primary": false,
+						"default": "draft",
+						"references": null
+					},
+					{
+						"field": "title",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "venue",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": {
+							"collection": "venues",
+							"field": "id"
+						}
+					}
+				]
+			},
+			{
+				"collection": "venues",
+				"primary": "id",
+				"singleton": false,
+				"fields": [
+					{
+						"field": "id",
+						"type": "uuid",
+						"nullable": false,
+						"primary": true,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "address",
+						"type": "text",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "capacity",
+						"type": "integer",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "city",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "description",
+						"type": "text",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "name",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					},
+					{
+						"field": "slug",
+						"type": "string",
+						"nullable": true,
+						"primary": false,
+						"default": null,
+						"references": null
+					}
+				]
+			}
+		]
+	}
+}

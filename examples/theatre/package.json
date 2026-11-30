@@ -1,0 +1,33 @@
+{
+	"name": "theatre",
+	"private": true,
+	"description": "A local-first SvelteKit example: a theatre database in browser SQLite, synced with Directus",
+	"type": "module",
+	"scripts": {
+		"dev": "vite dev",
+		"schema": "directus-local-first --target app --out src/lib/db/generated --snapshot directus/snapshot.json",
+		"prebuild": "pnpm run schema",
+		"build": "vite build",
+		"preview": "vite preview",
+		"check": "pnpm run schema --check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"test": "svelte-kit sync && vitest run"
+	},
+	"dependencies": {
+		"@directus/local-first": "workspace:*",
+		"@sqlite.org/sqlite-wasm": "catalog:"
+	},
+	"devDependencies": {
+		"@sveltejs/adapter-static": "catalog:",
+		"@sveltejs/kit": "catalog:",
+		"@sveltejs/vite-plugin-svelte": "catalog:",
+		"@tailwindcss/vite": "catalog:",
+		"@types/node": "catalog:",
+		"prettier-plugin-svelte": "catalog:",
+		"svelte": "catalog:",
+		"svelte-check": "catalog:",
+		"tailwindcss": "catalog:",
+		"typescript": "catalog:",
+		"vite": "catalog:",
+		"vitest": "catalog:"
+	}
+}

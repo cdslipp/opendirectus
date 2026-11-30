@@ -1,0 +1,138 @@
+@import 'tailwindcss';
+
+/* Copied from PAC backstage (apps/backstage/src/routes/layout.css), trimmed to what this app uses. */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+	--font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-display: 'Playfair Display', Georgia, 'Times New Roman', serif;
+
+	/* Warm sienna ladder: light mode draws from the low end, dark mode redeclares the rungs it uses. */
+	--color-gray-50: #fbf3e3;
+	--color-gray-100: #f4e5cd;
+	--color-gray-200: #ebd8bb;
+	--color-gray-300: #d9bb99;
+	--color-gray-400: #a98a6c;
+	--color-gray-500: #7a5d46;
+	--color-gray-600: #6b4530;
+	--color-gray-700: #7c3a20;
+	--color-gray-800: #7e3419;
+	--color-gray-900: #7d3118;
+	--color-gray-950: #24110a;
+
+	/* Semantic tokens: light values here, dark values under html.dark. Write them without `dark:`. */
+	--color-background: #fbf3e3; /* page ground */
+	--color-surface: #fffdf8; /* raised: cards, rows, panels, controls */
+	--color-ink: #7d3118; /* primary text */
+	--color-ink-muted: #7a5d46; /* meta, labels */
+	--color-line: #7d3118; /* frames and rules */
+	--color-accent: #0f4c5c; /* deep teal: links, primary actions */
+	--color-accent-fg: #fbf3e3;
+	--color-earth: #ae4d2e; /* terracotta */
+	--color-highlight: #d89c27; /* golden ochre */
+}
+
+/* Bold, uppercase, tracking-wide: the small label the UI runs on. Size and colour stay at the call site. */
+@utility eyebrow {
+	@apply font-bold tracking-wide uppercase;
+}
+
+/* Frame width as a variable, so `.dense` thins every frame at once. Width and style only, never colour. */
+@utility frame {
+	border-width: var(--frame-w);
+	border-style: solid;
+}
+
+@utility frame-b {
+	border-bottom-width: var(--frame-w);
+	border-bottom-style: solid;
+}
+
+@layer components {
+	.link {
+		color: var(--color-accent);
+	}
+
+	.link:hover {
+		text-decoration-line: underline;
+	}
+
+	.page-title {
+		@apply leading-none font-black tracking-tight text-ink;
+	}
+
+	.form-input {
+		@apply w-full appearance-none border-ink-muted/40 bg-surface px-3 py-2.5 text-ink transition-colors placeholder:text-ink-muted focus:border-accent focus:ring-0 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60;
+
+		border-width: var(--frame-w);
+		border-style: solid;
+		border-radius: var(--control-radius);
+	}
+
+	.form-label {
+		@apply mb-2 block text-xs eyebrow text-ink-muted;
+	}
+
+	.bordered-list {
+		@apply frame border-line bg-surface;
+	}
+
+	.bordered-list-item {
+		@apply frame-b border-line last:border-b-0;
+	}
+
+	.bordered-empty {
+		@apply frame border-line bg-surface p-6 text-center text-ink-muted;
+	}
+}
+
+@layer base {
+	:root {
+		--frame-w: 2px;
+		--control-radius: 0.5rem;
+	}
+
+	.dense {
+		--frame-w: 1px;
+		--control-radius: 0;
+	}
+
+	html {
+		font-size: 112.5%;
+		color-scheme: light;
+	}
+
+	/* Deep teal night: the ground takes the brand teal, so accent lifts to a pale aqua. */
+	html.dark {
+		color-scheme: dark;
+
+		--color-background: #0f4c5c;
+		--color-surface: #125b6d;
+		--color-ink: #fbfaf3;
+		--color-ink-muted: #afc2c3;
+		--color-line: #fbfaf3;
+		--color-accent: #7bd4ea;
+		--color-accent-fg: #041216;
+		--color-earth: #dda188;
+		--color-highlight: #dfb053;
+		--color-gray-100: #fbfaf3;
+		--color-gray-200: #dfe5e1;
+		--color-gray-300: #c7d4d2;
+		--color-gray-400: #afc2c3;
+		--color-gray-500: #98b1b4;
+		--color-gray-600: #7c9ca1;
+		--color-gray-700: #1d92af;
+		--color-gray-800: #156e84;
+		--color-gray-900: #12586a;
+		--color-gray-950: #0f4c5c;
+	}
+
+	h1,
+	h2,
+	h3,
+	h4 {
+		font-family: var(--font-display);
+		letter-spacing: -0.02em;
+	}
+}

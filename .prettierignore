@@ -9,3 +9,5 @@ pnpm-lock.yaml
 !/app/src/lang/translations/en-US.yaml
 /api/uploads/
 /api/extensions/
+/examples/*/build/
+/examples/*/.svelte-kit/
