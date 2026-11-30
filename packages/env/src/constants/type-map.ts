@@ -68,6 +68,10 @@ export const TYPE_MAP: Record<string, EnvType> = {
 	PRESENCE_PEERS: 'array',
 	PRESENCE_INTERVAL: 'number',
 
+	NETWORK_PEERS: 'json',
+	NETWORK_TARGET: 'string',
+	NETWORK_PULL_INTERVAL: 'number',
+
 	METRICS_HEALTH_CHECK_PREFIX: 'string',
 
 	METRICS_TOKENS: 'array',

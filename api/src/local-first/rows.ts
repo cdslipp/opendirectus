@@ -2,6 +2,7 @@ import { InvalidQueryError } from '@directus/errors';
 import type { PrimaryKey } from '@directus/types';
 import getDatabase from '../database/index.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
+import { nodeId, ownersOf } from './node.js';
 import {
 	assertTarget,
 	canRead,
@@ -23,7 +24,7 @@ export interface RowsPage {
 export async function readRows(
 	target: string,
 	collection: string,
-	query: { after?: unknown; limit?: unknown },
+	query: { after?: unknown; limit?: unknown; owner?: unknown },
 	context: ReadContext,
 ): Promise<RowsPage> {
 	assertTarget(target);
@@ -38,6 +39,7 @@ export async function readRows(
 	}
 
 	const after = query.after === undefined ? undefined : decodeCursor(query.after, target, collection);
+	const owner = parseOwner(query.owner);
 
 	// Without any read access there is nothing to scan, not even to count
 	if (!(await canRead(collection, context))) return { items: [], next: null, more: false };
@@ -47,7 +49,8 @@ export async function readRows(
 	if (after !== undefined) select.where(primary, '>', after);
 
 	const keys: PrimaryKey[] = (await select).map((row) => row[primary]);
-	const rows = keys.length > 0 ? await readReadable(collection, keys, context) : [];
+	const owned = owner === undefined ? keys : await ownedBy(owner, collection, keys);
+	const rows = owned.length > 0 ? await readReadable(collection, owned, context) : [];
 
 	// The cursor follows the scanned keys, so a page of hidden rows still moves forward
 	const last = keys.at(-1);
@@ -57,4 +60,23 @@ export async function readRows(
 		next: last === undefined ? null : encodeCursor(last, target, collection),
 		more: keys.length === limit,
 	};
+}
+
+/** A node id, to read only the rows that node owns; absent reads every row. */
+function parseOwner(value: unknown): string | undefined {
+	if (value === undefined) return undefined;
+
+	if (typeof value !== 'string' || value === '') {
+		throw new InvalidQueryError({ reason: `"owner" must be a node id` });
+	}
+
+	return value;
+}
+
+/** The keys among `keys` whose row `owner` owns; a row without a recorded owner is this node's. */
+async function ownedBy(owner: string, collection: string, keys: PrimaryKey[]): Promise<PrimaryKey[]> {
+	const self = await nodeId();
+	const owners = await ownersOf(getDatabase(), collection, keys.map(String));
+
+	return keys.filter((key) => (owners.get(String(key)) ?? self) === owner);
 }

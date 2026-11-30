@@ -18,6 +18,7 @@ import emitter from './emitter.js';
 import { destroyEndpoint } from './iroh/index.js';
 import { registerSyncLogHooks } from './local-first/hooks.js';
 import { useLogger } from './logger/index.js';
+import { startNetwork, stopNetwork } from './network/index.js';
 import { startP2P, stopP2P } from './p2p/index.js';
 import { startPresence, stopPresence } from './presence/index.js';
 import { terminateAllBufferedCounters } from './telemetry/counter/use-buffered-counter.js';
@@ -117,6 +118,7 @@ export async function createServer(): Promise<http.Server> {
 	registerSyncLogHooks();
 	await startP2P();
 	await startPresence();
+	await startNetwork();
 
 	const terminusOptions: TerminusOptions = {
 		timeout:
@@ -154,6 +156,7 @@ export async function createServer(): Promise<http.Server> {
 		// together — shutdown costs the slower of them rather than their sum
 		await Promise.all([
 			(async () => {
+				await stopNetwork();
 				await stopP2P();
 				await stopPresence();
 				await destroyBus();
