@@ -1,7 +1,7 @@
 import { createSync, type LocalSchema, migrate, type SqlDriver, type Sync } from '@directus/local-first';
 import generated from './generated/schema.json';
 import type { Ready, Request, Response, Storage } from './protocol';
-import { PUBLIC_DIRECTUS_URL } from '$env/static/public';
+import { DIRECTUS_URL } from '$lib/config';
 import { accessToken } from '$lib/auth';
 
 export type Database = { db: SqlDriver; sync: Sync; storage: Storage };
@@ -62,7 +62,7 @@ export async function openDatabase(): Promise<Database> {
 	// One tab migrates at a time.
 	await navigator.locks.request('theatre-migrate', () => migrate(db, schema, generated.schema_hash));
 
-	const sync = createSync({ db, schema, url: PUBLIC_DIRECTUS_URL, token: accessToken });
+	const sync = createSync({ db, schema, url: DIRECTUS_URL, token: accessToken });
 
 	return { db, sync, storage: await ready };
 }
