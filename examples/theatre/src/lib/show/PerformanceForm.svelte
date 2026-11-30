@@ -1,9 +1,12 @@
 <script lang="ts">
+  import type { LiveRoom } from '$lib/presence.svelte';
   import { sync } from '$lib/sync.svelte';
-  import { Button } from '$lib/ui';
+  import { Button, PresenceField } from '$lib/ui';
 
   /** Add a performance to a show. The key is made here, so the row exists before the server sees it. */
-  let { showId }: { showId: string } = $props();
+  // `room` is the show's. A new performance has no room of its own, and Directus only takes focus on a
+  // field of the room's collection, so this form reports the show's `performances` field.
+  let { showId, room }: { showId: string; room: LiveRoom } = $props();
 
   let startsAt = $state('');
   let soldOut = $state(false);
@@ -33,7 +36,9 @@
   </div>
   <div>
     <label class="form-label" for="performance-notes">Notes</label>
-    <input id="performance-notes" class="form-input" bind:value={notes} />
+    <PresenceField {room} field="performances">
+      <input id="performance-notes" class="form-input" bind:value={notes} />
+    </PresenceField>
   </div>
   <label class="flex items-center gap-2 text-sm">
     <input type="checkbox" bind:checked={soldOut} />

@@ -1,13 +1,27 @@
 <script lang="ts">
   import { listShows } from '$lib/db/queries';
   import { formatDateRange, formatDateTime } from '$lib/format';
+  import { otherPeople } from '$lib/people';
+  import { liveRoom } from '$lib/presence.svelte';
   import { live } from '$lib/sync.svelte';
-  import { Badge, ListRow, MetaRow, PageHeader, RowLink } from '$lib/ui';
+  import { Badge, ListRow, MetaRow, PageHeader, PresenceBadges, RowLink } from '$lib/ui';
 
   const shows = live((db) => listShows(db));
+
+  // The collection's own room: who is on this page.
+  const room = liveRoom('shows', () => null);
+  const others = $derived(otherPeople(room.members));
 </script>
 
-<PageHeader title="Shows" subtitle="What's on, kept on this device and synced with Directus." />
+{#snippet here()}
+  <PresenceBadges members={others} />
+{/snippet}
+
+<PageHeader
+  title="Shows"
+  subtitle="What's on, kept on this device and synced with Directus."
+  action={others.length ? here : undefined}
+/>
 
 {#if shows.current?.length}
   <ul class="bordered-list">

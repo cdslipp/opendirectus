@@ -83,9 +83,14 @@ users.
 
 Presence extends it rather than replacing it:
 
-- **Browser ↔ its node:** the existing collab protocol (`join`, `leave`, `focus`). `@directus/presence` is a small
-  browser client for it: room membership, focus, colours and initials as reactive state, plus a field helper that
-  reports focus and blur.
+- **Browser ↔ its node:** the existing collab protocol (`join`, `leave`, `focus`).
+  [`@directus/presence`](./packages/presence) is a small browser client for it: room membership, focus, colours and
+  initials as subscribable state. The app adds the field helper that reports focus and blur (the theatre example's
+  `PresenceField`). Directus gives a field to one member at a time, and sends user ids only, so the client fetches names
+  from `/users/:id` under the viewer's permissions.
+- **Collection rooms** are the one change to the server: upstream only joins `item: null` on a singleton. This fork also
+  allows it on any collection the user has some read access to, for presence only: no pending changes, and saves and
+  deletes of the collection's items leave the room alone.
 - **Node ↔ node:** a new iroh ALPN, `directus/presence/0`. Every few seconds each node sends its peers a heartbeat with
   its local members per room: user display name, colour and focused field. Nodes merge remote members into their rooms
   as remote clients, and a remote member that misses three heartbeats is dropped. Nothing is agreed or stored, so a
@@ -98,7 +103,7 @@ Presence extends it rather than replacing it:
 1. ⬜ Ownership plus per-origin log: `directus_sync_rows`, `origin` on the log, the replication accountability,
    per-origin `changes`. Two local Directus processes in tests.
 2. ⬜ Node-to-node replication over HTTP, with write forwarding to the owner. Two or three local instances.
-3. ⬜ Presence: `@directus/presence` against one node's collab WebSocket, used in the theatre example (initials on the
+3. ✅ Presence: `@directus/presence` against one node's collab WebSocket, used in the theatre example (initials on the
    shows page, coloured outlines and initials under focused fields).
 4. ⬜ Presence between nodes over `directus/presence/0`.
 5. ⬜ Replication over iroh (`directus/sync/0`).

@@ -43,6 +43,12 @@ check "member changes: draft upserted" '["upsert"]' \
 all="$guest_changes$guest_shows$guest_people$member_changes$member_shows$member_people"
 check "budget never in /local-first" 0 "$(grep -c '"budget"\|48500' <<<"$all" || true)"
 check "email never in /local-first" 0 "$(grep -c '"email"\|@example.com' <<<"$all" || true)"
+check "collaborative editing is on" true \
+	"$(get /settings theatre-admin-token | jq .data.collaborative_editing_enabled)"
+check "member reads other members' names" '["Demo","Second"]' \
+	"$(get '/users?fields=first_name&sort=first_name' "$member" |
+		jq -c '[.data[].first_name | select(. == "Demo" or . == "Second")]')"
+check "guest reads no users" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$API/users")"
 check "admin still sees the budget" 48500 \
 	"$(get /items/shows/30000000-0000-4000-8000-000000000001 theatre-admin-token | jq -c .data.budget)"
 
