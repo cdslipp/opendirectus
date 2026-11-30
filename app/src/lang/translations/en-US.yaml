@@ -1482,6 +1482,8 @@ directus_collection:
   directus_settings: Project configuration options
   directus_shares: Tracks externally shared items
   directus_sync_log: Index of changes for local-first sync
+  directus_sync_node: This node's id for local-first sync
+  directus_sync_rows: Which node owns each synced row
   directus_users: System users for the platform
   directus_translations: Custom translations
   directus_versions: Content Versions for items

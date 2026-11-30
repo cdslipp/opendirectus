@@ -1,0 +1,12 @@
+# directus_sync_rows isn't surfaced in the app, nor accessible from the API
+table: directus_sync_rows
+
+fields:
+  - collection: directus_sync_rows
+    field: id
+  - collection: directus_sync_rows
+    field: collection
+  - collection: directus_sync_rows
+    field: item_key
+  - collection: directus_sync_rows
+    field: owner

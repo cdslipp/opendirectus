@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
+import { InvalidQueryError } from '@directus/errors';
 import { canonicalJson } from '@directus/local-first';
 import type { Item } from '@directus/types';
 import getDatabase from '../database/index.js';
 import { fetchPermissions } from '../permissions/lib/fetch-permissions.js';
 import { fetchPolicies } from '../permissions/lib/fetch-policies.js';
 import { type SyncAction, SyncLog, type SyncLogEntry } from './log.js';
+import { nodeId, ownersOf } from './node.js';
 import { emptyProjection } from './projection.js';
 import {
 	assertTarget,
@@ -23,6 +25,10 @@ export interface Change {
 	key: string;
 	action: SyncAction;
 	item: Record<string, unknown> | null;
+	/** The node that made the change */
+	origin: string;
+	/** The node that owns the row */
+	owner: string;
 }
 
 export interface ChangesPage {
@@ -36,16 +42,18 @@ export interface ChangesPage {
 /** `GET /local-first/:target/changes`, see LOCAL_FIRST_SYNC.md. */
 export async function readChanges(
 	target: string,
-	query: { since?: unknown; limit?: unknown },
+	query: { since?: unknown; limit?: unknown; origin?: unknown },
 	context: ReadContext,
 ): Promise<ChangesPage> {
 	assertTarget(target);
 
 	const since = parseInteger('since', query.since, 0);
 	const limit = parseLimit(query.limit);
+	const origin = parseOrigin(query.origin);
 
 	const knex = getDatabase();
-	const log = new SyncLog(knex);
+	const self = await nodeId();
+	const log = new SyncLog(knex, self);
 	const projection = (await targetProjections()).get(target) ?? (await emptyProjection(target));
 	const collections = [...projection.fields.keys()];
 
@@ -55,10 +63,10 @@ export async function readChanges(
 	};
 
 	if (since === undefined) {
-		return { ...hashes, changes: [], next: await log.head(), more: false };
+		return { ...hashes, changes: [], next: await log.head(undefined, origin), more: false };
 	}
 
-	const { entries, more } = await log.changesSince(since, collections, limit);
+	const { entries, more } = await log.changesSince(since, collections, limit, origin);
 
 	const readableCollections = new Set<string>();
 
@@ -68,10 +76,18 @@ export async function readChanges(
 
 	const readableEntries = entries.filter((entry) => readableCollections.has(entry.collection));
 	const items = await readUpserts(readableEntries, context);
+	const owners = await readOwners(readableEntries);
 
 	const changes = readableEntries.map((entry): Change => {
 		const row = entry.action === 'upsert' ? items.get(entry.collection)?.get(entry.key) : undefined;
-		const base = { seq: entry.seq, collection: entry.collection, key: entry.key };
+
+		const base = {
+			seq: entry.seq,
+			collection: entry.collection,
+			key: entry.key,
+			origin: entry.origin ?? self,
+			owner: owners.get(entry.collection)?.get(entry.key) ?? self,
+		};
 
 		// A row the user can't read (any more) leaves their device: report it as a delete
 		if (!row) return { ...base, action: 'delete', item: null };
@@ -80,6 +96,32 @@ export async function readChanges(
 	});
 
 	return { ...hashes, changes, next: entries.at(-1)?.seq ?? since, more };
+}
+
+/** A node id, to read only the changes that node made; absent reads every origin. */
+function parseOrigin(value: unknown): string | undefined {
+	if (value === undefined) return undefined;
+
+	if (typeof value !== 'string' || value === '') {
+		throw new InvalidQueryError({ reason: `"origin" must be a node id` });
+	}
+
+	return value;
+}
+
+/** The recorded owner of every entry's row: collection -> key -> owner. */
+async function readOwners(entries: SyncLogEntry[]): Promise<Map<string, Map<string, string>>> {
+	const keys = new Map<string, string[]>();
+
+	for (const entry of entries) keys.set(entry.collection, [...(keys.get(entry.collection) ?? []), entry.key]);
+
+	const result = new Map<string, Map<string, string>>();
+
+	for (const [collection, collectionKeys] of keys) {
+		result.set(collection, await ownersOf(getDatabase(), collection, collectionKeys));
+	}
+
+	return result;
 }
 
 /** Read every upserted key under the user's permissions: collection -> key -> row. */
