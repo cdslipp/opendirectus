@@ -59,3 +59,9 @@ TODO
 !.claude/hooks/
 !.claude/skills/
 .devtools/
+
+# Theatre example: local Directus state
+/examples/theatre/directus/.env
+/examples/theatre/directus/data.db
+/examples/theatre/directus/uploads/
+/examples/theatre/directus/api.log

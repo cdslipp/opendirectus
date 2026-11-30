@@ -1,0 +1,435 @@
+{
+	"venues": [
+		{
+			"id": "10000000-0000-4000-8000-000000000001",
+			"name": "Harbourfront Playhouse",
+			"slug": "harbourfront-playhouse",
+			"city": "Halifax",
+			"capacity": 320,
+			"address": "1180 Lower Water Street\nHalifax, NS B3J 3N4",
+			"description": "A converted rope warehouse on the waterfront with a steep, intimate rake and a fog horn you can hear in the quiet scenes."
+		},
+		{
+			"id": "10000000-0000-4000-8000-000000000002",
+			"name": "Prairie Lantern Theatre",
+			"slug": "prairie-lantern-theatre",
+			"city": "Saskatoon",
+			"capacity": 450,
+			"address": "214 Spadina Crescent East\nSaskatoon, SK S7K 3H1",
+			"description": "A 1920s movie house by the river, restored by its neighbours, with a thrust stage built over the old orchestra pit."
+		},
+		{
+			"id": "10000000-0000-4000-8000-000000000003",
+			"name": "Old Mill Stage",
+			"slug": "old-mill-stage",
+			"city": "Victoria",
+			"capacity": 140,
+			"address": "36 Herald Street\nVictoria, BC V8W 1S8",
+			"description": "A black box in a former flour mill. Seats move for every show; the timber beams stay put."
+		}
+	],
+	"people": [
+		{
+			"id": "20000000-0000-4000-8000-000000000001",
+			"full_name": "Amara Okafor",
+			"slug": "amara-okafor",
+			"pronouns": "she/her",
+			"bio": "Director and dramaturg working across the Maritimes, drawn to new plays about work and the sea.",
+			"email": "amara.okafor@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000002",
+			"full_name": "Liam Tremblay",
+			"slug": "liam-tremblay",
+			"pronouns": "he/him",
+			"bio": "Actor and fiddler from the Gaspé, bilingual on stage and off.",
+			"email": "liam.tremblay@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000003",
+			"full_name": "Priya Desai",
+			"slug": "priya-desai",
+			"pronouns": "she/her",
+			"bio": "Lighting designer who likes a single practical lamp more than a full rig.",
+			"email": "priya.desai@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000004",
+			"full_name": "Sam Kowalczyk",
+			"slug": "sam-kowalczyk",
+			"pronouns": "they/them",
+			"bio": "Stage manager with fifteen seasons of prompt books and an unbroken record of starting on time.",
+			"email": "sam.kowalczyk@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000005",
+			"full_name": "Élodie Gagnon",
+			"slug": "elodie-gagnon",
+			"pronouns": "she/her",
+			"bio": "Performer and movement director, trained in physical theatre in Montréal.",
+			"email": "elodie.gagnon@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000006",
+			"full_name": "Marcus Chen",
+			"slug": "marcus-chen",
+			"pronouns": "he/him",
+			"bio": "Playwright and occasional actor; his plays tend to happen in kitchens.",
+			"email": "marcus.chen@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000007",
+			"full_name": "Fiona MacLeod",
+			"slug": "fiona-macleod",
+			"pronouns": "she/her",
+			"bio": "Set and costume designer who builds most of her models out of cereal boxes.",
+			"email": "fiona.macleod@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000008",
+			"full_name": "Tomás Herrera",
+			"slug": "tomas-herrera",
+			"pronouns": "he/him",
+			"bio": "Composer and sound designer, recording field audio for every show he scores.",
+			"email": "tomas.herrera@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000009",
+			"full_name": "Noor Haddad",
+			"slug": "noor-haddad",
+			"pronouns": "she/they",
+			"bio": "Actor and puppeteer, half of a two-person touring company out of Winnipeg.",
+			"email": "noor.haddad@example.com"
+		},
+		{
+			"id": "20000000-0000-4000-8000-000000000010",
+			"full_name": "Declan Byrne",
+			"slug": "declan-byrne",
+			"pronouns": "he/him",
+			"bio": "Technical director; if it flies, tracks or turns, he rigged it.",
+			"email": "declan.byrne@example.com"
+		}
+	],
+	"shows": [
+		{
+			"id": "30000000-0000-4000-8000-000000000001",
+			"title": "The Lighthouse Keeper's Daughter",
+			"slug": "the-lighthouse-keepers-daughter",
+			"status": "published",
+			"description": "The last keeper of a Cape Breton light refuses to leave when the light goes automatic. His daughter comes home to talk him out of it, and stays the winter.",
+			"opening_date": "2027-02-11",
+			"closing_date": "2027-02-28",
+			"venue": "10000000-0000-4000-8000-000000000001",
+			"budget": "48500.00"
+		},
+		{
+			"id": "30000000-0000-4000-8000-000000000002",
+			"title": "Wheat & Thunder",
+			"slug": "wheat-and-thunder",
+			"status": "published",
+			"description": "Three generations of a farming family, one hailstorm and a combine that won't start. A comedy with live fiddle.",
+			"opening_date": "2027-03-18",
+			"closing_date": "2027-04-04",
+			"venue": "10000000-0000-4000-8000-000000000002",
+			"budget": "62000.00"
+		},
+		{
+			"id": "30000000-0000-4000-8000-000000000003",
+			"title": "Paper Boats",
+			"slug": "paper-boats",
+			"status": "published",
+			"description": "A wordless puppet piece for families about a child who folds a boat for every person who has left her street.",
+			"opening_date": "2027-04-22",
+			"closing_date": "2027-05-09",
+			"venue": "10000000-0000-4000-8000-000000000003",
+			"budget": "21750.00"
+		},
+		{
+			"id": "30000000-0000-4000-8000-000000000004",
+			"title": "The Winter Ledger",
+			"slug": "the-winter-ledger",
+			"status": "draft",
+			"description": "Workshop draft. A bookkeeper at a fishing co-op finds the numbers don't add up, and neither does the town's story about the 1962 storm.",
+			"opening_date": "2027-10-07",
+			"closing_date": "2027-10-24",
+			"venue": "10000000-0000-4000-8000-000000000001",
+			"budget": "55000.00"
+		}
+	],
+	"show_credits": [
+		{
+			"id": "40000000-0000-4000-8000-000000000001",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"person": "20000000-0000-4000-8000-000000000005",
+			"role": "Maggie Rankin",
+			"department": "Cast",
+			"billing_order": 1
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000002",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"person": "20000000-0000-4000-8000-000000000002",
+			"role": "Angus Rankin",
+			"department": "Cast",
+			"billing_order": 2
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000003",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"person": "20000000-0000-4000-8000-000000000001",
+			"role": "Director",
+			"department": "Creative",
+			"billing_order": 3
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000004",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"person": "20000000-0000-4000-8000-000000000003",
+			"role": "Lighting Designer",
+			"department": "Creative",
+			"billing_order": 4
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000005",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"person": "20000000-0000-4000-8000-000000000004",
+			"role": "Stage Manager",
+			"department": "Production",
+			"billing_order": 5
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000006",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"person": "20000000-0000-4000-8000-000000000002",
+			"role": "Grandpa Walt",
+			"department": "Cast",
+			"billing_order": 1
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000007",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"person": "20000000-0000-4000-8000-000000000009",
+			"role": "Dee",
+			"department": "Cast",
+			"billing_order": 2
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000008",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"person": "20000000-0000-4000-8000-000000000006",
+			"role": "Kenny",
+			"department": "Cast",
+			"billing_order": 3
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000009",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"person": "20000000-0000-4000-8000-000000000008",
+			"role": "Composer",
+			"department": "Creative",
+			"billing_order": 4
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000010",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"person": "20000000-0000-4000-8000-000000000007",
+			"role": "Set & Costume Designer",
+			"department": "Creative",
+			"billing_order": 5
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000011",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"person": "20000000-0000-4000-8000-000000000010",
+			"role": "Technical Director",
+			"department": "Production",
+			"billing_order": 6
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000012",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"person": "20000000-0000-4000-8000-000000000009",
+			"role": "Puppeteer",
+			"department": "Cast",
+			"billing_order": 1
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000013",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"person": "20000000-0000-4000-8000-000000000005",
+			"role": "Puppeteer",
+			"department": "Cast",
+			"billing_order": 2
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000014",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"person": "20000000-0000-4000-8000-000000000007",
+			"role": "Puppet Designer",
+			"department": "Creative",
+			"billing_order": 3
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000015",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"person": "20000000-0000-4000-8000-000000000008",
+			"role": "Sound Designer",
+			"department": "Creative",
+			"billing_order": 4
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000016",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"person": "20000000-0000-4000-8000-000000000004",
+			"role": "Stage Manager",
+			"department": "Production",
+			"billing_order": 5
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000017",
+			"show": "30000000-0000-4000-8000-000000000004",
+			"person": "20000000-0000-4000-8000-000000000006",
+			"role": "Playwright",
+			"department": "Creative",
+			"billing_order": 1
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000018",
+			"show": "30000000-0000-4000-8000-000000000004",
+			"person": "20000000-0000-4000-8000-000000000001",
+			"role": "Director",
+			"department": "Creative",
+			"billing_order": 2
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000019",
+			"show": "30000000-0000-4000-8000-000000000004",
+			"person": "20000000-0000-4000-8000-000000000002",
+			"role": "Eldon Fraser",
+			"department": "Cast",
+			"billing_order": 3
+		},
+		{
+			"id": "40000000-0000-4000-8000-000000000020",
+			"show": "30000000-0000-4000-8000-000000000004",
+			"person": "20000000-0000-4000-8000-000000000010",
+			"role": "Production Manager",
+			"department": "Production",
+			"billing_order": 4
+		}
+	],
+	"performances": [
+		{
+			"id": "50000000-0000-4000-8000-000000000001",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"starts_at": "2027-02-11T19:30:00",
+			"venue": null,
+			"sold_out": true,
+			"notes": "Opening night; reception in the lobby after."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000002",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"starts_at": "2027-02-14T14:00:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": "Relaxed performance."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000003",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"starts_at": "2027-02-20T19:30:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": null
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000004",
+			"show": "30000000-0000-4000-8000-000000000001",
+			"starts_at": "2027-02-28T14:00:00",
+			"venue": null,
+			"sold_out": true,
+			"notes": "Closing matinee, ASL interpreted."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000005",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"starts_at": "2027-03-18T19:30:00",
+			"venue": null,
+			"sold_out": true,
+			"notes": "Opening night."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000006",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"starts_at": "2027-03-25T19:30:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": "Talkback with the cast after the show."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000007",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"starts_at": "2027-04-01T19:30:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": null
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000008",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"starts_at": "2027-04-02T19:30:00",
+			"venue": "10000000-0000-4000-8000-000000000001",
+			"sold_out": false,
+			"notes": "One-night touring stop in Halifax."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000009",
+			"show": "30000000-0000-4000-8000-000000000002",
+			"starts_at": "2027-04-04T14:00:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": "Closing matinee."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000010",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"starts_at": "2027-04-24T11:00:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": "Morning show for school groups."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000011",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"starts_at": "2027-05-01T14:00:00",
+			"venue": null,
+			"sold_out": true,
+			"notes": null
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000012",
+			"show": "30000000-0000-4000-8000-000000000003",
+			"starts_at": "2027-05-09T14:00:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": "Closing; puppet-making workshop after."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000013",
+			"show": "30000000-0000-4000-8000-000000000004",
+			"starts_at": "2027-10-07T19:30:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": "Provisional date, pending the workshop."
+		},
+		{
+			"id": "50000000-0000-4000-8000-000000000014",
+			"show": "30000000-0000-4000-8000-000000000004",
+			"starts_at": "2027-10-17T14:00:00",
+			"venue": null,
+			"sold_out": false,
+			"notes": null
+		}
+	]
+}
