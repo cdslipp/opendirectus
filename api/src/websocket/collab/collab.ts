@@ -1,12 +1,13 @@
 import { useEnv } from '@directus/env';
 import { ForbiddenError, InvalidPayloadError, ServiceUnavailableError } from '@directus/errors';
-import { ClientMessage, type WebSocketClient, WS_TYPE } from '@directus/types';
+import { ClientMessage, type PrimaryKey, type SchemaOverview, type WebSocketClient, WS_TYPE } from '@directus/types';
 import { toArray } from '@directus/utils';
 import { difference, intersection, isEmpty, upperFirst } from 'lodash-es';
 import getDatabase from '../../database/index.js';
 import emitter from '../../emitter.js';
 import { useLogger } from '../../logger/index.js';
 import { validateItemAccess } from '../../permissions/modules/validate-access/lib/validate-item-access.js';
+import { validateAccess } from '../../permissions/modules/validate-access/validate-access.js';
 import { SettingsService } from '../../services/settings.js';
 import { getSchema } from '../../utils/get-schema.js';
 import { isFieldAllowed } from '../../utils/is-field-allowed.js';
@@ -145,7 +146,15 @@ export class CollabHandler {
 
 						event.keys = keys;
 
-						const roomsToUpdate = Object.values(this.roomManager.rooms).filter((room) => {
+						const rooms = Object.values(this.roomManager.rooms);
+
+						// Only rooms without an item need the schema, to tell singletons from collection rooms
+						const schema = rooms.some((room) => room.item === null) ? await getSchema() : undefined;
+
+						const roomsToUpdate = rooms.filter((room) => {
+							// Collection rooms hold no item state, so saves and deletes don't concern them
+							if (schema && isCollectionRoom(schema, room.collection, room.item)) return false;
+
 							// Versioned Rooms
 							if (room.version) {
 								return event.collection === 'directus_versions' && keys.some((key) => String(key) === room.version);
@@ -329,18 +338,34 @@ export class CollabHandler {
 		const schema = await getSchema();
 		const db = getDatabase();
 
-		try {
-			const { accessAllowed } = await validateItemAccess(
-				{
-					accountability: client.accountability!,
-					action: 'read',
-					collection: message.collection,
-					primaryKeys: schema.collections[message.collection]?.singleton ? [] : [message.item!],
-				},
-				{ knex: db, schema },
-			);
+		const collectionRoom = isCollectionRoom(schema, message.collection, message.item);
 
-			if (!accessAllowed) throw new ForbiddenError();
+		if (collectionRoom && (message.version || message.initialChanges)) {
+			throw new ForbiddenError({
+				reason: 'Collection rooms only support presence',
+			});
+		}
+
+		try {
+			if (collectionRoom) {
+				// There is no item to check, so any read access to the collection will do
+				await validateAccess(
+					{ accountability: client.accountability!, action: 'read', collection: message.collection },
+					{ knex: db, schema },
+				);
+			} else {
+				const { accessAllowed } = await validateItemAccess(
+					{
+						accountability: client.accountability!,
+						action: 'read',
+						collection: message.collection,
+						primaryKeys: schema.collections[message.collection]?.singleton ? [] : [message.item!],
+					},
+					{ knex: db, schema },
+				);
+
+				if (!accessAllowed) throw new ForbiddenError();
+			}
 
 			if (message.version) {
 				const { accessAllowed: versionAccessAllowed } = await validateItemAccess(
@@ -417,6 +442,8 @@ export class CollabHandler {
 			});
 		}
 
+		this.assertHoldsChanges(schema, room);
+
 		await this.checkFieldsAccess(client, room, message.field, 'update', { knex, schema });
 
 		// Focus field before update to prevent concurrent overwrite conflicts
@@ -472,6 +499,8 @@ export class CollabHandler {
 		const collection = room.collection;
 		const knex = getDatabase();
 		const schema = await getSchema();
+
+		this.assertHoldsChanges(schema, room);
 
 		const fields = Object.keys(message.changes ?? {});
 
@@ -531,6 +560,8 @@ export class CollabHandler {
 		const knex = getDatabase();
 		const schema = await getSchema();
 
+		this.assertHoldsChanges(schema, room);
+
 		const allowedFields = await this.getAllowedFields(client, room, knex, schema);
 
 		if (!allowedFields || allowedFields.length === 0) {
@@ -540,6 +571,17 @@ export class CollabHandler {
 		}
 
 		await room.discard(allowedFields);
+	}
+
+	/**
+	 * Refuse pending changes in a collection room, which has no item for them to belong to
+	 */
+	private assertHoldsChanges(schema: SchemaOverview, room: { collection: string; item: PrimaryKey | null }) {
+		if (isCollectionRoom(schema, room.collection, room.item)) {
+			throw new ForbiddenError({
+				reason: 'Collection rooms only support presence',
+			});
+		}
 	}
 
 	/**
@@ -586,4 +628,11 @@ export class CollabHandler {
 
 		return intersection(read, update);
 	}
+}
+
+/**
+ * A room for a whole collection (`item: null` outside singletons), used to see who is on its pages
+ */
+function isCollectionRoom(schema: SchemaOverview, collection: string, item: PrimaryKey | null | undefined) {
+	return item === null && !schema.collections[collection]?.singleton;
 }

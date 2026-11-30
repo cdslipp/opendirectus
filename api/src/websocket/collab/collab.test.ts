@@ -2,6 +2,7 @@ import { type WebSocketClient } from '@directus/types';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import emitter from '../../emitter.js';
 import { validateItemAccess } from '../../permissions/modules/validate-access/lib/validate-item-access.js';
+import { validateAccess } from '../../permissions/modules/validate-access/validate-access.js';
 import { SettingsService } from '../../services/settings.js';
 import { getSchema } from '../../utils/get-schema.js';
 import { scheduleSynchronizedJob } from '../../utils/schedule.js';
@@ -18,6 +19,7 @@ vi.mock('../logger/index.js', () => ({
 vi.mock('../../database/index.js');
 vi.mock('../../emitter.js');
 vi.mock('../../permissions/modules/validate-access/lib/validate-item-access.js');
+vi.mock('../../permissions/modules/validate-access/validate-access.js');
 vi.mock('../../utils/get-schema.js');
 vi.mock('./verify-permissions.js');
 
@@ -179,6 +181,54 @@ describe('CollabHandler', () => {
 			expect(handler.roomManager.createRoom).toHaveBeenCalledWith('settings', undefined, null, undefined);
 			expect(mockRoom.join).toHaveBeenCalledWith(mockClient, undefined);
 		});
+
+		test('joins a collection room (item null) with read access to the collection', async () => {
+			vi.mocked(getSchema).mockResolvedValue({ collections: { articles: { singleton: false } } } as any);
+
+			const mockRoom = { join: vi.fn() };
+			vi.mocked(handler.roomManager.createRoom).mockResolvedValue(mockRoom as any);
+
+			await handler.onJoin(mockClient, { action: 'join', collection: 'articles', item: null, version: null } as any);
+
+			expect(validateAccess).toHaveBeenCalledWith(
+				{ accountability: mockClient.accountability, action: 'read', collection: 'articles' },
+				expect.anything(),
+			);
+
+			expect(validateItemAccess).not.toHaveBeenCalled();
+			expect(handler.roomManager.createRoom).toHaveBeenCalledWith('articles', null, null, undefined);
+			expect(mockRoom.join).toHaveBeenCalledWith(mockClient, undefined);
+		});
+
+		test('rejects a collection room without read access to the collection', async () => {
+			vi.mocked(getSchema).mockResolvedValue({ collections: { articles: { singleton: false } } } as any);
+			vi.mocked(validateAccess).mockRejectedValueOnce(new Error('forbidden'));
+
+			await expect(
+				handler.onJoin(mockClient, { action: 'join', collection: 'articles', item: null, version: null } as any),
+			).rejects.toHaveProperty('extensions.reason', 'No permission to access item or it does not exist');
+
+			expect(handler.roomManager.createRoom).not.toHaveBeenCalled();
+		});
+
+		test.each([{ version: 'v1' }, { initialChanges: { title: 'x' } }])(
+			'rejects a collection room carrying %o',
+			async (extra) => {
+				vi.mocked(getSchema).mockResolvedValue({ collections: { articles: { singleton: false } } } as any);
+
+				await expect(
+					handler.onJoin(mockClient, {
+						action: 'join',
+						collection: 'articles',
+						item: null,
+						version: null,
+						...extra,
+					} as any),
+				).rejects.toHaveProperty('extensions.reason', 'Collection rooms only support presence');
+
+				expect(handler.roomManager.createRoom).not.toHaveBeenCalled();
+			},
+		);
 
 		test('propagates version to validateItemAccess and createRoom', async () => {
 			vi.mocked(getSchema).mockResolvedValue({ collections: { articles: {} }, relations: [] } as any);
@@ -556,6 +606,47 @@ describe('CollabHandler', () => {
 
 			expect(mockRoom.update).toHaveBeenCalledWith(mockClient, { content: 'Updated' });
 			expect(handler.messenger.handleError).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('collection rooms', () => {
+		test.each([
+			['onUpdate', { field: 'title', changes: 'x' }],
+			['onUpdateAll', { changes: { title: 'x' } }],
+			['onDiscard', {}],
+		] as const)('%s is refused', async (method, extra) => {
+			const room = {
+				collection: 'articles',
+				item: null,
+				hasClient: vi.fn().mockResolvedValue(true),
+				update: vi.fn(),
+				unset: vi.fn(),
+				discard: vi.fn(),
+			};
+
+			vi.mocked(handler.roomManager.getRoom).mockResolvedValue(room as any);
+
+			await expect(handler[method](mockClient, { room: 'room', ...extra } as any)).rejects.toHaveProperty(
+				'extensions.reason',
+				'Collection rooms only support presence',
+			);
+
+			expect(room.update).not.toHaveBeenCalled();
+			expect(room.discard).not.toHaveBeenCalled();
+		});
+
+		test('ignore saves and deletes of the collection items', async () => {
+			const room = { collection: 'articles', item: null, onUpdateHandler: vi.fn(), onDeleteHandler: vi.fn() };
+			handler.roomManager.rooms = { room } as any;
+
+			const busHandler = vi.mocked(handler.messenger.messenger.subscribe).mock.calls[0]![1];
+
+			await busHandler({ collection: 'articles', action: 'update', keys: [1] });
+			await busHandler({ collection: 'articles', action: 'delete', keys: [1] });
+			await (handler as any).eventQueue;
+
+			expect(room.onUpdateHandler).not.toHaveBeenCalled();
+			expect(room.onDeleteHandler).not.toHaveBeenCalled();
 		});
 	});
 
