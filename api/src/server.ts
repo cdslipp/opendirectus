@@ -19,6 +19,7 @@ import { destroyEndpoint } from './iroh/index.js';
 import { registerSyncLogHooks } from './local-first/hooks.js';
 import { useLogger } from './logger/index.js';
 import { startP2P, stopP2P } from './p2p/index.js';
+import { startPresence, stopPresence } from './presence/index.js';
 import { terminateAllBufferedCounters } from './telemetry/counter/use-buffered-counter.js';
 import { getAddress } from './utils/get-address.js';
 import { getConfigFromEnv } from './utils/get-config-from-env.js';
@@ -115,6 +116,7 @@ export async function createServer(): Promise<http.Server> {
 
 	registerSyncLogHooks();
 	await startP2P();
+	await startPresence();
 
 	const terminusOptions: TerminusOptions = {
 		timeout:
@@ -153,6 +155,7 @@ export async function createServer(): Promise<http.Server> {
 		await Promise.all([
 			(async () => {
 				await stopP2P();
+				await stopPresence();
 				await destroyBus();
 				await destroyEndpoint();
 			})(),
