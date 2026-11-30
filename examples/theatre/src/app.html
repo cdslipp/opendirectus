@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<!-- Keep in lockstep with `--color-background` in layout.css. -->
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbf3e3" />
+		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f4c5c" />
+		<link rel="preconnect" href="https://fonts.googleapis.com" />
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+		<link
+			href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Playfair+Display:wght@400..900&display=swap"
+			rel="stylesheet"
+		/>
+		<!-- Set the theme before first paint; DarkModeToggle reads it back off <html>. -->
+		<script>
+			try {
+				var saved = localStorage.getItem('theme');
+				var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+				if (saved === 'dark' || (!saved && prefersDark)) document.documentElement.classList.add('dark');
+			} catch (e) {
+				// localStorage can throw in private mode: stay light.
+			}
+		</script>
+		%sveltekit.head%
+	</head>
+	<body>
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>
