@@ -46,6 +46,12 @@ Replaces `directus_p2p_log` (our own migration, not upstream, so it can be renam
 | `item_key`   | string               | primary key as a string                    |
 | `action`     | `upsert` \| `delete` | create and update are both `upsert`        |
 | `timestamp`  | timestamp            | for retention, not for ordering            |
+| `origin`     | string, nullable     | id of the node that made the change        |
+
+`origin` and the ownership table `directus_sync_rows` come from [NETWORK_NODES.md](./NETWORK_NODES.md): a local write is
+logged with this node's id, a replicated one with the id of the node it came from. An entry from before `origin` existed
+(`NULL`) is this node's. This node's id is the iroh `EndpointId` when `IROH_SECRET_KEY` is set, otherwise an id
+generated once and kept in `directus_sync_node`.
 
 - **What's logged:** every write to a collection that's in _any_ target's projection, i.e. has at least one field with a
   non-empty `sync`. The field flag is the opt-in, so there's no extra env var, and a vanilla instance with no synced
@@ -73,8 +79,24 @@ GET /local-first/app/changes?since=1200&limit=500
 		"schema_hash": "4987d0c9…", // the target's current LocalSchema hash
 		"permissions_hash": "a1b2…", // hash of this user's read permissions on the target's collections
 		"changes": [
-			{ "seq": 1201, "collection": "articles", "key": "…", "action": "upsert", "item": { "id": "…", "title": "…" } },
-			{ "seq": 1204, "collection": "articles", "key": "…", "action": "delete", "item": null },
+			{
+				"seq": 1201,
+				"collection": "articles",
+				"key": "…",
+				"origin": "759fef4a…", // the node that made the change
+				"owner": "759fef4a…", // the node that owns the row
+				"action": "upsert",
+				"item": { "id": "…", "title": "…" },
+			},
+			{
+				"seq": 1204,
+				"collection": "articles",
+				"key": "…",
+				"origin": "…",
+				"owner": "…",
+				"action": "delete",
+				"item": null,
+			},
 		],
 		"next": 1204, // cursor to send next time
 		"more": false, // true: call again with since=next
@@ -84,6 +106,10 @@ GET /local-first/app/changes?since=1200&limit=500
 
 - `since` (optional, integer ≥ 0): the cursor from the last page's `next`. Without it, see Initial sync below.
 - `limit` (optional, integer ≥ 1): keys per page, default 500, capped at 1000.
+- `origin` (optional, a node id): only the changes that node made, so a peer node keeps one cursor per origin. Without
+  `since` it returns that origin's head. Browsers leave it out and get every origin under one cursor.
+- `origin` and `owner` on each change are node ids. A row with no recorded owner (one that existed before ownership, or
+  was created here) is owned by this node.
 - `next` is the last change's `seq`, or `since` unchanged when nothing changed.
 - `permissions_hash` is the hex SHA-256 of the canonical JSON of the user's read permissions on the target's
   collections, or the constant `"admin"` for an admin.

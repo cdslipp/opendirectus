@@ -114,6 +114,14 @@ export type ServerError = {
 };
 
 export type UserID = string;
+
+/** Set on members who are on another node (see NETWORK_NODES.md, Presence) */
+export type RemoteMemberInfo = {
+	/** EndpointId of the node the member is connected to */
+	remote?: string;
+	/** Display name, since the user id may not exist on this node */
+	name?: string | null;
+};
 export type ClientID = string | number;
 
 export type BaseServerMessage =
@@ -125,14 +133,14 @@ export type BaseServerMessage =
 			changes: Item;
 			connection: ClientID;
 			focuses: Record<ClientID, string>;
-			users: { user: UserID; connection: ClientID; color: Color }[];
+			users: ({ user: UserID; connection: ClientID; color: Color } & RemoteMemberInfo)[];
 	  }
-	| {
+	| ({
 			action: typeof ACTION.SERVER.JOIN;
 			user: UserID;
 			color: Color;
 			connection: ClientID;
-	  }
+	  } & RemoteMemberInfo)
 	| {
 			action: typeof ACTION.SERVER.LEAVE;
 			connection: ClientID;

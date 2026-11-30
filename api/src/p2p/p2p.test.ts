@@ -4,6 +4,7 @@ import { Endpoint, EndpointAddr, RelayMode, SecretKey } from '@number0/iroh';
 import knex, { type Knex } from 'knex';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { down, up } from '../database/migrations/20261129A-add-sync-log.js';
+import * as ownership from '../database/migrations/20261129B-add-sync-ownership.js';
 import { IrohRouter } from '../iroh/lib/router.js';
 import { SyncLog, type SyncLogEntry } from '../local-first/log.js';
 import { readFrame, writeFrame } from './lib/framing.js';
@@ -116,6 +117,7 @@ describe('P2PServer over the sync log and real iroh QUIC', () => {
 		});
 
 		await up(db);
+		await ownership.up(db);
 
 		await db.schema.createTable('articles', (table) => {
 			table.string('id').primary();
@@ -168,6 +170,7 @@ describe('P2PServer over the sync log and real iroh QUIC', () => {
 		await server.destroy();
 		await clientEndpoint.close();
 		await serverEndpoint.close();
+		await ownership.down(db);
 		await down(db);
 		await db.destroy();
 	});

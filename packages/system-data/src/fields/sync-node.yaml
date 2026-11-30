@@ -1,0 +1,8 @@
+# directus_sync_node isn't surfaced in the app, nor accessible from the API
+table: directus_sync_node
+
+fields:
+  - collection: directus_sync_node
+    field: id
+  - collection: directus_sync_node
+    field: node_id

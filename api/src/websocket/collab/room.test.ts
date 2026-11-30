@@ -3,6 +3,7 @@ import type { WebSocketClient } from '@directus/types';
 import { merge } from 'lodash-es';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { useLogger } from '../../logger/index.js';
+import { type RemoteMember, remoteMembers } from '../../presence/lib/remote-members.js';
 import { getSchema } from '../../utils/get-schema.js';
 import { getService } from '../../utils/get-service.js';
 import { sanitizePayload } from './payload-permissions.js';
@@ -1663,5 +1664,90 @@ describe('numeric primary keys', () => {
 		} as any);
 
 		expect(mockMessenger.sendClient).toHaveBeenCalledWith('abc', expect.objectContaining({ action: 'save' }));
+	});
+});
+
+describe('remote members', () => {
+	const remote = (overrides: Partial<RemoteMember> = {}): RemoteMember => ({
+		connection: 'node-b:c1',
+		node: 'node-b',
+		user: 'user-remote',
+		name: 'Grace Hopper',
+		color: 'green',
+		field: null,
+		...overrides,
+	});
+
+	const sentTo = (client: string, action: string) =>
+		vi.mocked(mockMessenger.sendClient).mock.calls.filter((c: any) => c[0] === client && c[1].action === action);
+
+	afterEach(() => {
+		remoteMembers.clear();
+	});
+
+	test('appear in the member list and focus map a joining client gets', async () => {
+		const item = getTestItem();
+		const uid = getRoomHash('coll', item, null);
+		const manager = new RoomManager(mockMessenger);
+		const room = await manager.createRoom('coll', item, null);
+
+		remoteMembers.set('node-b', new Map([[uid, [remote({ field: 'title' })]]]), 10_000);
+
+		await room.join(mockWebSocketClient({ uid: 'abc' }));
+
+		expect(sentTo('abc', 'init')[0]?.[1]).toEqual(
+			expect.objectContaining({
+				focuses: { 'node-b:c1': 'title' },
+				users: [
+					{ user: 'user-abc', connection: 'abc', color: expect.anything() },
+					{ user: 'user-remote', connection: 'node-b:c1', color: 'green', name: 'Grace Hopper', remote: 'node-b' },
+				],
+			}),
+		);
+
+		// Never written to the KV store
+		expect(await room.getClients()).toHaveLength(1);
+		expect(await room.getFocuses()).toEqual({});
+	});
+
+	test('join, focus and leave are broadcast like local ones, focus filtered per viewer', async () => {
+		const item = getTestItem();
+		const uid = getRoomHash('coll', item, null);
+		const manager = new RoomManager(mockMessenger);
+		const room = await manager.createRoom('coll', item, null);
+
+		await room.join(mockWebSocketClient({ uid: 'abc' }));
+		await room.join(mockWebSocketClient({ uid: 'def' }));
+
+		vi.mocked(verifyPermissions).mockImplementation(async (acc) => (acc?.user === 'user-abc' ? ['*'] : ['title']));
+		mockMessenger.sendClient.mockClear();
+
+		remoteMembers.set('node-b', new Map([[uid, [remote({ field: 'secret' })]]]), 10_000);
+
+		await vi.waitFor(() => expect(sentTo('def', 'join')).toHaveLength(1));
+
+		expect(sentTo('abc', 'join')[0]?.[1]).toEqual(
+			expect.objectContaining({ connection: 'node-b:c1', user: 'user-remote', remote: 'node-b', name: 'Grace Hopper' }),
+		);
+
+		await vi.waitFor(() => expect(sentTo('abc', 'focus')).toHaveLength(1));
+
+		expect(sentTo('abc', 'focus')[0]?.[1]).toEqual(
+			expect.objectContaining({ connection: 'node-b:c1', field: 'secret' }),
+		);
+
+		expect(sentTo('def', 'focus')).toHaveLength(0);
+
+		remoteMembers.set('node-b', new Map([[uid, [remote({ field: 'title' })]]]), 10_000);
+
+		await vi.waitFor(() => expect(sentTo('def', 'focus')).toHaveLength(1));
+		expect(sentTo('def', 'focus')[0]?.[1]).toEqual(expect.objectContaining({ field: 'title' }));
+
+		// Missing heartbeats drop the member
+		remoteMembers.expire(Date.now() + 20_000);
+
+		await vi.waitFor(() => expect(sentTo('def', 'leave')).toHaveLength(1));
+		expect(sentTo('abc', 'leave')[0]?.[1]).toEqual(expect.objectContaining({ connection: 'node-b:c1' }));
+		expect(remoteMembers.forRoom(uid)).toEqual([]);
 	});
 });

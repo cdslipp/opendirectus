@@ -14,4 +14,6 @@ export type Accountability = {
 	userAgent?: string;
 	origin?: string;
 	session?: string;
+	/** Set on writes that apply another node's change (NETWORK_NODES.md); `origin` is that node's id */
+	replication?: { origin: string };
 };

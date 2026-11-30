@@ -17,6 +17,7 @@ import { isDetailedUpdateSyntax, isObject } from '@directus/utils';
 import { isEqual, random, uniq } from 'lodash-es';
 import getDatabase from '../../database/index.js';
 import { useLogger } from '../../logger/index.js';
+import { type RemoteMember, remoteMembers } from '../../presence/lib/remote-members.js';
 import { getSchema } from '../../utils/get-schema.js';
 import { getService } from '../../utils/get-service.js';
 import { isFieldAllowed } from '../../utils/is-field-allowed.js';
@@ -35,6 +36,12 @@ export class RoomManager {
 
 	constructor(messenger: Messenger = new Messenger()) {
 		this.messenger = messenger;
+
+		remoteMembers.onChange((uid, before, after) => {
+			this.rooms[uid]?.announceRemote(before, after).catch((err) => {
+				useLogger().error(err, `[Collab] Failed to announce remote members in room ${uid}`);
+			});
+		});
 	}
 
 	/**
@@ -415,6 +422,14 @@ export class Room {
 			};
 		});
 
+		// Members on other nodes are reported like local ones, but never stored
+		const remote = remoteMembers.forRoom(this.uid);
+		const allFocuses = { ...focuses };
+
+		for (const member of remote) {
+			if (member.field) allFocuses[member.connection] = member.field;
+		}
+
 		const schema = await getSchema();
 		const knex = getDatabase();
 
@@ -435,15 +450,62 @@ export class Room {
 				itemId: this.item,
 			})) as Item,
 			focuses: Object.fromEntries(
-				Object.entries(focuses).filter(([_, field]) => allowedFields === null || isFieldAllowed(allowedFields, field)),
+				Object.entries(allFocuses).filter(
+					([_, field]) => allowedFields === null || isFieldAllowed(allowedFields, field),
+				),
 			),
 			connection: client.uid,
-			users: Array.from(clients).map((client) => ({
-				user: client.accountability.user!,
-				connection: client.uid,
-				color: client.color,
-			})),
+			users: [
+				...Array.from(clients).map((client) => ({
+					user: client.accountability.user!,
+					connection: client.uid,
+					color: client.color,
+				})),
+				...remote.map(remoteUser),
+			],
 		});
+	}
+
+	/**
+	 * Tell this room's clients that the members other nodes reported changed: the same join, leave
+	 * and focus messages local members produce, with focus filtered per viewer like `focus()` does
+	 */
+	async announceRemote(before: RemoteMember[], after: RemoteMember[]) {
+		const previous = new Map(before.map((member) => [member.connection, member]));
+		const current = new Set(after.map((member) => member.connection));
+
+		const schema = await getSchema();
+		const knex = getDatabase();
+
+		for (const client of await this.getClients()) {
+			const allowedFields = await verifyPermissions(client.accountability, this.collection, this.item, 'read', {
+				schema,
+				knex,
+			});
+
+			for (const member of before) {
+				if (!current.has(member.connection)) {
+					this.send(client.uid, { action: ACTION.SERVER.LEAVE, connection: member.connection });
+				}
+			}
+
+			for (const member of after) {
+				const was = previous.get(member.connection);
+
+				if (!was) this.send(client.uid, { action: ACTION.SERVER.JOIN, ...remoteUser(member) });
+
+				const wasField = was?.field ?? null;
+
+				if (wasField === member.field) continue;
+
+				// The field a release refers to is the one being released
+				const field = member.field ?? wasField!;
+
+				if (allowedFields !== null && !isFieldAllowed(allowedFields, field)) continue;
+
+				this.send(client.uid, { action: ACTION.SERVER.FOCUS, connection: member.connection, field: member.field });
+			}
+		}
 	}
 
 	/**
@@ -734,6 +796,16 @@ export class Room {
 	dispose() {
 		this.messenger.removeRoomListener(this.uid);
 	}
+}
+
+function remoteUser(member: RemoteMember) {
+	return {
+		user: member.user,
+		connection: member.connection,
+		color: member.color,
+		name: member.name,
+		remote: member.node,
+	};
 }
 
 export function getRoomHash(collection: string, item: PrimaryKey | null, version: string | null) {
