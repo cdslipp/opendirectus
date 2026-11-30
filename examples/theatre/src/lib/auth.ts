@@ -1,4 +1,4 @@
-import { PUBLIC_DIRECTUS_URL } from '$env/static/public';
+import { DIRECTUS_URL } from '$lib/config';
 
 /** Tokens from Directus' json auth mode, kept in localStorage so the app works offline after one sign-in */
 export type Session = { email: string; accessToken: string; refreshToken: string; expiresAt: number };
@@ -28,7 +28,7 @@ function store(email: string, data: { access_token: string; refresh_token: strin
 }
 
 async function post(path: string, body: unknown): Promise<Response> {
-	return fetch(`${PUBLIC_DIRECTUS_URL}${path}`, {
+	return fetch(`${DIRECTUS_URL}${path}`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body),

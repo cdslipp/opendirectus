@@ -94,6 +94,9 @@ cmd_new() {
 	copy_includes "$MAIN" "$dir"
 	(cd "$dir" && pnpm install --frozen-lockfile --prefer-offline)
 	copy_builds "$MAIN" "$dir"
+	# pnpm links a workspace package's bin only if its target exists, and dist/ arrived after
+	# the first install, so link again now (offline, a second or two).
+	(cd "$dir" && pnpm install --frozen-lockfile --offline >/dev/null)
 
 	cat <<DONE
 
