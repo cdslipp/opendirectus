@@ -100,7 +100,14 @@ Presence extends it rather than replacing it:
 2. ⬜ Node-to-node replication over HTTP, with write forwarding to the owner. Two or three local instances.
 3. ⬜ Presence: `@directus/presence` against one node's collab WebSocket, used in the theatre example (initials on the
    shows page, coloured outlines and initials under focused fields).
-4. ⬜ Presence between nodes over `directus/presence/0`.
+4. ✅ Presence between nodes over `directus/presence/0`. `api/src/presence`, enabled with `PRESENCE_ENABLED`,
+   `PRESENCE_PEERS` (EndpointIds or tickets; the allowlist) and `PRESENCE_INTERVAL` (ms, default 3000), on the shared
+   iroh endpoint. Each node dials every peer and sends its heartbeat on that connection; a heartbeat is the sender's
+   whole state, so a room it stops listing empties at once, and a silent peer is dropped after three missed beats or
+   when its connection closes. Remote members show in collab rooms as `join`, `leave` and `focus` like local ones, with
+   `remote` (the node id) and `name` set, and never enter the KV store. For now a node shares only rooms on collections
+   with a synced field, with every peer alike; per-peer read checks wait for step 2. Two-node check:
+   `node api/scripts/presence-harness.mjs`.
 5. ⬜ Replication over iroh (`directus/sync/0`).
 6. ⬜ The Tauri app with Directus as a sidecar; then a public read gateway; then per-field last-writer-wins for co-owned
    rows.
