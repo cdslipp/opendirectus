@@ -2,3 +2,5 @@
 /build/
 /node_modules/
 .env
+# Generated from the running Directus by the Vite plugin and `pnpm check`: never committed.
+/src/lib/db/generated/

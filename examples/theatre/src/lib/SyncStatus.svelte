@@ -28,4 +28,9 @@
   {#if sync.pending > 0}
     <span>{sync.pending} pending</span>
   {/if}
+  {#if sync.schemaChanged}
+    <span title="Directus has a newer schema. Syncing goes on; new fields appear once the app is rebuilt.">
+      Update available
+    </span>
+  {/if}
 </div>

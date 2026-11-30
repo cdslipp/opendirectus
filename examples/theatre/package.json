@@ -5,11 +5,9 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
-		"schema": "directus-local-first --target app --out src/lib/db/generated --snapshot directus/snapshot.json",
-		"prebuild": "pnpm run schema",
 		"build": "vite build",
 		"preview": "vite preview",
-		"check": "pnpm run schema --check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check": "node --env-file-if-exists=.env node_modules/@directus/local-first/dist/bin.js --target app --out src/lib/db/generated && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"test": "svelte-kit sync && vitest run"
 	},
 	"dependencies": {

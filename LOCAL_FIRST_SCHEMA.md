@@ -7,15 +7,16 @@ are **generated from Directus**, never written by hand, so they can't drift from
 > Companion to [IROH_P2P.md](./IROH_P2P.md) (tiers), [P2P_PROTOCOL.md](./P2P_PROTOCOL.md) (the `directus/p2p/0` wire
 > format, which carries this schema) and [P2P_TRUST_LAYER.md](./P2P_TRUST_LAYER.md).
 
-> **Status — 2026-11-29.** Built: the `sync` field setting, `@directus/local-first` (projection, generator CLI, client
-> `migrate`) and the projected p2p export. See [Order of work](#order-of-work) and, for moving rows,
+> **Status — 2026-11-29.** Built: the `sync` field setting, `@directus/local-first` (projection, generator CLI and Vite
+> plugin, client `migrate`) and the projected p2p export. See [Order of work](#order-of-work) and, for moving rows,
 > [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md).
 
 ## The rule
 
 **Directus is the schema.** Every local-first table and column is a projection of a Directus collection and field. A
-client never adds a column Directus doesn't have, and it never needs a hand-written type file. Every build and type
-check regenerates the local schema from Directus. CI fails if the generated files are stale.
+client never adds a column Directus doesn't have, and it never needs a hand-written type file. The generated files come
+straight from the running Directus on every dev start, build and type check, and follow its schema while the dev server
+runs. They're never committed, so there's nothing to go stale. A reachable Directus is required for every build.
 
 Each field says which apps it reaches with a new field-level setting, `sync`:
 
@@ -143,11 +144,12 @@ sync, and permissions may hide the parent.
 
 ## Generated output
 
-`emitTypeScript(schema)` and `emitSqlite(schema)` turn a `LocalSchema` into files. The CLI writes three:
+`emitTypeScript(schema)` and `emitSqlite(schema)` turn a `LocalSchema` into files. The Vite plugin and the CLI write
+three, gitignored:
 
 ```
 src/lib/db/generated/
-  schema.json   # the LocalSchema plus its hash: the contract, committed
+  schema.json   # the LocalSchema plus its hash: the contract the app is built with
   schema.ts     # one interface per collection + `export interface Schema { ... }`
   schema.sql    # CREATE TABLE IF NOT EXISTS ... for every collection
 ```
@@ -172,30 +174,57 @@ export interface Schema {
 
 Files are written only when their content changes, so a no-op run touches nothing and Vite doesn't rebuild.
 
+### Vite plugin
+
+```ts
+// vite.config.ts
+import { localFirst } from '@directus/local-first/vite';
+
+export default defineConfig({
+	plugins: [localFirst({ target: 'app', out: 'src/lib/db/generated' }), sveltekit()],
+});
+```
+
+`localFirst({ target, out, url?, token?, interval? })`. `url` and `token` default to `PUBLIC_DIRECTUS_URL` and
+`DIRECTUS_TOKEN`, read with Vite's `loadEnv` for the current mode, so they live in the app's `.env`. `DIRECTUS_TOKEN` is
+a static admin token; it has no `PUBLIC_` prefix, so it never reaches the browser.
+
+- **Every dev start and build** (`buildStart`) fetches `GET /schema/snapshot` and writes the files that changed. The
+  build fails, with a message that says why, when Directus can't be reached, the token is missing, or the projection has
+  `error` issues. `warning` issues are logged once per schema change.
+- **While the dev server runs** it polls `GET /local-first/:target/changes` every `interval` ms (default 3000) and
+  compares `schema_hash` with the generated hash. On a difference it regenerates, and Vite reloads the page. A Directus
+  that stops answering is logged once, not on every poll.
+
+An app that's already deployed keeps syncing when the server's schema moves on: `pull` reports `schemaChanged` and the
+next build catches up. See [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md#rest-get-local-firsttargetchanges).
+
 ### CLI
 
 ```sh
 DIRECTUS_TOKEN=… directus-local-first --target app --out src/lib/db/generated \
-  ( --url https://cms.example.org  |  --snapshot ./directus/snapshot.json )
+  [ --url https://cms.example.org  |  --snapshot ./directus/snapshot.json ]
   [--check]
 ```
 
+The same generation as the plugin, for type checks and anything that runs outside Vite.
+
 - `--url` fetches `GET /schema/snapshot` with the token in `DIRECTUS_TOKEN` as a Bearer token (admin-only in Directus;
-  use a dedicated, static admin token kept in the app's CI secrets, never shipped to the client). `--token` overrides
-  it, but the environment variable keeps the token out of argv and shell history.
-- `--snapshot` reads a file from `directus schema snapshot --format json`. This is the offline path: a repo can commit
-  its snapshot and build with no server reachable.
-- `--check` writes nothing and exits 1 if any file would change. Run it in CI and in `pnpm check`.
+  use a dedicated, static admin token kept in the app's CI secrets, never shipped to the client). It defaults to
+  `PUBLIC_DIRECTUS_URL`. `--token` overrides the token, but the environment variable keeps it out of argv and shell
+  history.
+- `--snapshot` reads a file from `directus schema snapshot --format json`, for offline use or CI from a file only. The
+  model is live generation; a snapshot file is a copy that can lag behind Directus.
+- `--check` writes nothing and exits 1 if any file would change.
 - `error` issues fail the run (exit 1); `warning` issues are printed.
 
-In a SvelteKit app:
+`svelte-check` needs the files before it can type-check, so a SvelteKit app's `check` generates them first, with the
+`.env` loaded the way Vite loads it:
 
 ```jsonc
 // package.json
 "scripts": {
-	"schema": "directus-local-first --target app --out src/lib/db/generated --url $PUBLIC_DIRECTUS_URL",
-	"prebuild": "pnpm schema",
-	"check": "pnpm schema --check && svelte-kit sync && svelte-check"
+	"check": "node --env-file-if-exists=.env node_modules/@directus/local-first/dist/bin.js --target app --out src/lib/db/generated && svelte-kit sync && svelte-check"
 }
 ```
 
@@ -292,15 +321,19 @@ State lives in `_meta (key TEXT PRIMARY KEY, value TEXT)`. No other table starti
   manifest `epoch` that a node compares to trigger one, or appending the log row inside the write transaction.
 - **Snapshots are one frame** (64 MiB cap). A large collection needs a chunked snapshot. That's a protocol change, owned
   by P2P_PROTOCOL.md.
-- **`/schema/snapshot` needs an admin token.** That's fine for CI. A runtime "is my schema current?" check from the PWA
-  would want a public, hash-only endpoint. Later.
+- **`/schema/snapshot` needs an admin token.** That's fine for builds and CI. The dev-time poll reads `schema_hash` from
+  `/local-first/:target/changes` with the same token; a deployed PWA learns of a change from the same field in its pulls
+  (`schemaChanged`).
+- **Every build needs a reachable Directus.** Accepted: the schema has one source. `--snapshot` covers the rare build
+  that can't reach one.
 - **Drizzle / Kysely output.** `emitSqlite` and `emitTypeScript` cover the SDK and raw SQL. A Drizzle `sqlite-core`
   emitter is a small follow-up on the same `LocalSchema`, if the app wants an ORM.
 
 ## Order of work
 
 1. ✅ `sync` field setting (migration, system-data, types, `get-schema`, app UI).
-2. ✅ `@directus/local-first`: `projectSchema`, `hashSchema`, `emitTypeScript`, `emitSqlite`, CLI with `--check`.
+2. ✅ `@directus/local-first`: `projectSchema`, `hashSchema`, `emitTypeScript`, `emitSqlite`, CLI with `--check`, and
+   the Vite plugin that generates live from Directus (`@directus/local-first/vite`).
 3. ✅ p2p exporter: fix the snapshot/subscribe race (below), then export the projection (fields + manifest schema).
 4. ✅ P2P_PROTOCOL.md: document `schema` / `schema_hash` in the manifest.
 5. ✅ Client sync over REST (cursor pull and outbox): [LOCAL_FIRST_SYNC.md](./LOCAL_FIRST_SYNC.md).

@@ -7,7 +7,8 @@ loop in one place:
 
 - the Directus field flag `sync: ["app"]` decides which columns reach the app
   ([LOCAL_FIRST_SCHEMA.md](../../LOCAL_FIRST_SCHEMA.md));
-- `directus-local-first` generates the app's `schema.ts` / `schema.json` / `schema.sql` from Directus, in `prebuild`;
+- the `@directus/local-first/vite` plugin generates the app's `schema.ts` / `schema.json` / `schema.sql` from the
+  running Directus on every dev start and build, and regenerates them while `vite dev` runs when the schema changes;
 - `@directus/local-first` runs `migrate`, `pull`, `write` and `push` against SQLite in a web worker
   ([LOCAL_FIRST_SYNC.md](../../LOCAL_FIRST_SYNC.md));
 - permissions decide which rows arrive: a guest sees published shows only, a signed-in member sees drafts too.
@@ -22,7 +23,7 @@ examples/theatre/
     setup.sh           fresh local Directus: bootstrap, schema apply, seed, roles
     start.sh           run it (port 8056)
   src/                 the SvelteKit app
-    lib/db/generated/  schema.json, schema.ts, schema.sql: generated, committed, never edited
+    lib/db/generated/  schema.json, schema.ts, schema.sql: generated from Directus, gitignored, never edited
     lib/db/worker.ts   the SQLite web worker (sqlite-wasm, OPFS SAH pool VFS)
     lib/db/client.ts   main-thread SqlDriver that talks to the worker, plus createSync
     lib/auth.ts        Directus login, token kept for offline use
@@ -62,3 +63,18 @@ pnpm --filter theatre dev              # app on http://localhost:5173
 ```
 
 Sign in as `member@example.com` / `member-password`, or browse as a guest.
+
+## The schema comes from the running Directus
+
+`setup.sh` also writes the app's `.env` (see `.env.example`): `PUBLIC_DIRECTUS_URL`, and `DIRECTUS_TOKEN`, the static
+admin token that reads `/schema/snapshot`. The token has no `PUBLIC_` prefix, so it never reaches the browser.
+
+- `pnpm dev` and `pnpm build` generate `src/lib/db/generated/` first, and fail with a clear message when Directus can't
+  be reached or the projection has errors. A reachable Directus is required for every build.
+- While `pnpm dev` runs, the plugin checks the target's `schema_hash` every 3 seconds. Flag a new field `sync: app` in
+  the Data Model and the files are regenerated and the page reloads.
+- `pnpm check` generates the files from Directus the same way, then type-checks against them.
+- `pnpm test` needs no server: it projects `directus/snapshot.json` itself.
+
+An app that was built from an older schema keeps syncing the fields it knows; the sync status shows "Update available"
+until it's rebuilt.

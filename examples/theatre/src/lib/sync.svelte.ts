@@ -1,10 +1,4 @@
-import {
-	type FailedWrite,
-	SchemaMismatchError,
-	type SqlDriver,
-	type Sync,
-	type WriteAction,
-} from '@directus/local-first';
+import type { FailedWrite, SqlDriver, Sync, WriteAction } from '@directus/local-first';
 import * as auth from '$lib/auth';
 import { openDatabase } from '$lib/db/client';
 import type { Storage } from '$lib/db/protocol';
@@ -27,6 +21,8 @@ class SyncStore {
 	error: string | null = $state(null);
 	pending = $state(0);
 	failed: FailedWrite[] = $state.raw([]);
+	/** Directus has a newer schema than this build: syncing goes on, new fields wait for a rebuild. */
+	schemaChanged = $state(false);
 	version = $state(0);
 
 	#sync: Sync | null = null;
@@ -86,7 +82,10 @@ class SyncStore {
 				await sync.push();
 
 				// After a permissions change the cursors are gone: pull again for the resync.
-				while ((await sync.pull()).resynced);
+				let report = await sync.pull();
+				while (report.resynced) report = await sync.pull();
+
+				this.schemaChanged = report.schemaChanged;
 
 				this.lastSynced = new Date();
 				this.online = true;
@@ -140,7 +139,6 @@ class SyncStore {
 }
 
 function message(error: unknown): string {
-	if (error instanceof SchemaMismatchError) return 'The server has a newer schema: this app needs an update.';
 	return error instanceof Error ? error.message : String(error);
 }
 

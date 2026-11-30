@@ -7,7 +7,7 @@ import type { LocalSchema } from '../types.js';
 import type { SqlDriver } from './driver.js';
 import { migrate } from './migrate.js';
 import { toRow } from './rows.js';
-import { createSync, SchemaMismatchError, type SyncOptions } from './sync.js';
+import { createSync, type SyncOptions } from './sync.js';
 
 const local = schema(
 	collection('articles', [field('title'), field('published', { type: 'boolean' }), field('tags', { type: 'csv' })]),
@@ -111,7 +111,14 @@ describe('initial sync', () => {
 	test('pages every collection by primary key and stores the head as its cursor', async () => {
 		const report = await sync().pull();
 
-		expect(report).toEqual({ initial: ['articles', 'authors'], changes: 0, deletes: 0, resynced: false });
+		expect(report).toEqual({
+			initial: ['articles', 'authors'],
+			changes: 0,
+			deletes: 0,
+			resynced: false,
+			schemaChanged: false,
+		});
+
 		expect(await titles()).toEqual(['Article 1', 'Article 2', 'Article 3', 'Article 4', 'Article 5']);
 		expect((await rows('articles'))[0]).toEqual({ id: 1, title: 'Article 1', published: 1, tags: '["a"]' });
 		expect(await rows('authors')).toEqual([{ id: 1, name: 'Ada' }]);
@@ -262,7 +269,7 @@ describe('incremental pull', () => {
 
 		const report = await sync().pull();
 
-		expect(report).toEqual({ initial: [], changes: 3, deletes: 1, resynced: false });
+		expect(report).toEqual({ initial: [], changes: 3, deletes: 1, resynced: false, schemaChanged: false });
 		expect(await titles()).toEqual(['Article 1', 'Edited', 'Article 4', 'Article 5', 'New']);
 		expect((await rows('articles'))[1]).toEqual({ id: 2, title: 'Edited', published: 1, tags: null });
 
@@ -332,7 +339,7 @@ describe('incremental pull', () => {
 
 		const report = await sync().pull();
 
-		expect(report).toEqual({ initial: [], changes: 0, deletes: 0, resynced: true });
+		expect(report).toEqual({ initial: [], changes: 0, deletes: 0, resynced: true, schemaChanged: false });
 		expect(await meta()).toMatchObject({ permissions_hash: 'permissions-2' });
 		expect(Object.keys(await meta()).filter((key) => key.startsWith('cursor:'))).toEqual([]);
 
@@ -352,20 +359,21 @@ describe('incremental pull', () => {
 		expect(await meta()).not.toHaveProperty(['cursor:articles']);
 	});
 
-	test('throws on a different schema hash without applying anything', async () => {
-		const before = await meta();
-		server.write('articles', { id: 2, title: 'Edited' });
+	test('keeps syncing the local projection when the server has a newer schema', async () => {
 		server.schemaHash = 'newer';
-		server.permissionsHash = 'permissions-2';
+		// A new field and a new collection wait for a rebuild; a dropped field (tags) stays NULL.
+		server.write('articles', { id: 2, title: 'Edited', published: true, subtitle: 'New field' });
+		server.write('venues', { id: 1, name: 'New collection' });
 
-		const error = await sync()
-			.pull()
-			.catch((error: unknown) => error);
+		const report = await sync().pull();
 
-		expect(error).toBeInstanceOf(SchemaMismatchError);
-		expect(error).toMatchObject({ localHash: await hashSchema(local), serverHash: 'newer' });
-		expect((await titles())[1]).toBe('Article 2');
-		expect(await meta()).toEqual(before);
+		expect(report).toEqual({ initial: [], changes: 1, deletes: 0, resynced: false, schemaChanged: true });
+		expect((await rows('articles'))[1]).toEqual({ id: 2, title: 'Edited', published: 1, tags: null });
+		expect(await meta()).toMatchObject({ server_schema_hash: 'newer', schema_hash: await hashSchema(local) });
+	});
+
+	test('reports no schema change when the hashes match', async () => {
+		await expect(sync().pull()).resolves.toMatchObject({ schemaChanged: false });
 	});
 });
 
